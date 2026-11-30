@@ -9,12 +9,16 @@
     posts = [],
     facebookPosts = [],
     mediaInsights = {},
-    postAnalysisData = {}
+    postAnalysisData = {},
+    postTranscripts = {},
+    postAutomations = {}
   } = $props<{
     posts: any[];
     facebookPosts?: any[];
     mediaInsights?: Record<string, any[]>;
     postAnalysisData?: Record<string, string>;
+    postTranscripts?: Record<string, string>;
+    postAutomations?: Record<string, any[]>;
   }>();
 
   let activeTab = $state<'instagram' | 'facebook' | 'all'>('instagram');
@@ -47,7 +51,9 @@
         skip_rate: typeof skipRate === 'number' ? skipRate : undefined,
         avg_watch_time: typeof avgWatch === 'number' ? Math.round(avgWatch / 1000) : undefined,
         platform: 'instagram' as const,
-        analysis: postAnalysisData[p.id]
+        analysis: postAnalysisData[p.id],
+        transcript: postTranscripts[p.id] || null,
+        automations: postAutomations[p.id] || []
       };
     })
   );
@@ -74,7 +80,9 @@
       replays_count: p.replays_count || 0,
       saved_count: 0,
       platform: 'facebook' as const,
-      analysis: postAnalysisData[p.id]
+      analysis: postAnalysisData[p.id],
+      transcript: postTranscripts[p.id] || null,
+      automations: postAutomations[p.id] || []
     }))
   );
 

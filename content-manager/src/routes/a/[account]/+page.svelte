@@ -21,6 +21,8 @@
   let rawData = $derived(data.rawData);
   let bullseyeData = $derived(data.bullseyeData);
   let postAnalysisData = $derived(data.postAnalysisData);
+  let postTranscripts = $derived(data.postTranscripts);
+  let postAutomations = $derived(data.postAutomations);
 
   let posts = $derived(postsData as ContentItem[]);
   let isCalendarOpen = $state(false);
@@ -143,7 +145,7 @@
       </div>
       
       <div id="recent" class="scroll-mt-20">
-        <ContentGrid posts={mediaPosts} {facebookPosts} {mediaInsights} {postAnalysisData} />
+        <ContentGrid posts={mediaPosts} {facebookPosts} {mediaInsights} {postAnalysisData} {postTranscripts} {postAutomations} />
       </div>
     </main>
   </div>

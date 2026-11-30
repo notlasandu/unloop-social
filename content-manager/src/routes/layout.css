@@ -14,9 +14,23 @@ body {
   color: #0f172a;
 }
 
+.dark {
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f5f5f5;
+  --color-slate-200: #e5e5e5;
+  --color-slate-300: #d4d4d4;
+  --color-slate-400: #a3a3a3;
+  --color-slate-500: #737373;
+  --color-slate-600: #404040;
+  --color-slate-700: #262626;
+  --color-slate-800: #161616;
+  --color-slate-900: #0a0a0a;
+  --color-slate-950: #000000;
+}
+
 .dark body {
-  background-color: #020617;
-  color: #f8fafc;
+  background-color: #000000;
+  color: #fafafa;
 }
 
 * {
@@ -26,7 +40,7 @@ body {
 
 .dark,
 .dark * {
-  scrollbar-color: #334155 transparent;
+  scrollbar-color: #262626 transparent;
 }
 
 *::-webkit-scrollbar {
@@ -48,11 +62,11 @@ body {
 }
 
 .dark *::-webkit-scrollbar-thumb {
-  background-color: #334155;
+  background-color: #262626;
 }
 
 .dark *::-webkit-scrollbar-thumb:hover {
-  background-color: #475569;
+  background-color: #404040;
 }
 
 *::-webkit-scrollbar-corner {

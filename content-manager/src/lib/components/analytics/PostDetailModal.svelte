@@ -11,6 +11,7 @@
   } = $props();
 
   let copied = $state(false);
+  let copiedTranscript = $state(false);
 
   function close() {
     isOpen = false;
@@ -21,6 +22,14 @@
       await navigator.clipboard.writeText(post.caption);
       copied = true;
       setTimeout(() => copied = false, 2000);
+    }
+  }
+
+  async function copyTranscript() {
+    if (post?.transcript) {
+      await navigator.clipboard.writeText(post.transcript);
+      copiedTranscript = true;
+      setTimeout(() => copiedTranscript = false, 2000);
     }
   }
 
@@ -131,6 +140,69 @@
             {post.caption || 'No caption text'}
           </p>
         </div>
+
+        {#if post.automations?.length > 0}
+          <details class="group shrink-0 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700/60">
+            <summary class="flex items-center justify-between p-3.5 cursor-pointer select-none list-none">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Automation &amp; Trigger</span>
+                {#each post.automations as auto}
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    {auto.triggerWords}
+                  </span>
+                {/each}
+              </div>
+              <svg class="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+            </summary>
+            <div class="px-3.5 pb-3.5 pt-1 flex flex-col gap-3 border-t border-slate-100 dark:border-slate-700/60">
+              {#each post.automations as auto}
+                <div class="flex flex-col gap-2 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold text-slate-700 dark:text-slate-200">{auto.name}</span>
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                      Trigger: <span class="text-emerald-600 dark:text-emerald-400">{auto.triggerWords}</span>
+                    </span>
+                  </div>
+                  {#if auto.message}
+                    <p class="text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed bg-white dark:bg-slate-900/60 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700/50">
+                      {auto.message}
+                    </p>
+                  {/if}
+                  {#if auto.linkUrl}
+                    <a
+                      href={auto.linkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline font-medium break-all"
+                    >
+                      <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                      <span>{auto.linkTitle ? `${auto.linkTitle}: ` : ''}{auto.linkUrl}</span>
+                    </a>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </details>
+        {/if}
+
+        {#if post.transcript}
+          <details class="group shrink-0 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700/60">
+            <summary class="flex items-center justify-between p-3.5 cursor-pointer select-none list-none">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Transcript</span>
+              <svg class="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+            </summary>
+            <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-100 dark:border-slate-700/60">
+              <div class="flex justify-end mb-2">
+                <button onclick={copyTranscript} class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer">
+                  {copiedTranscript ? '✓ Copied' : 'Copy Transcript'}
+                </button>
+              </div>
+              <p class="max-h-56 overflow-y-auto text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed pr-1">
+                {post.transcript}
+              </p>
+            </div>
+          </details>
+        {/if}
       </div>
     </div>
   </div>

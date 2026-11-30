@@ -23,9 +23,24 @@ export const contentTools = [
                 status: { type: 'string', enum: ['IDEA', 'DRAFT', 'READY', 'POSTED'] },
                 description: { type: 'string', description: 'Script, outline, or caption copy' },
                 scheduledDate: { type: 'string', description: 'ISO date string' },
-                thumbnail: { type: 'string', description: 'Thumbnail URL' }
+                thumbnail: { type: 'string', description: 'Thumbnail URL' },
+                transcript: { type: 'string', description: 'Full video transcript (with or without timestamps)' }
             },
             required: ['title']
+        }
+    },
+    {
+        name: 'update_post_transcript',
+        description: 'Save or update the transcript for one or more existing content posts without modifying title or status.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                accountId: { type: 'string', description: 'Account ID (default: copiumbuilder)' },
+                postId: { type: 'string', description: 'Single post ID to update' },
+                postIds: { type: 'array', items: { type: 'string' }, description: 'Multiple post IDs (e.g. IG + FB pair) to update with the same transcript' },
+                transcript: { type: 'string', description: 'Full video transcript text' }
+            },
+            required: ['transcript']
         }
     },
     {
@@ -141,6 +156,8 @@ export async function handleContentTools(name, args) {
             payload.scheduled_date = args.scheduledDate;
         if (args.thumbnail !== undefined)
             payload.thumbnail = args.thumbnail;
+        if (args.transcript !== undefined)
+            payload.transcript = args.transcript;
         const { data, error } = await supabase
             .from('content_posts')
             .upsert(payload)
@@ -153,6 +170,35 @@ export async function handleContentTools(name, args) {
                 {
                     type: 'text',
                     text: JSON.stringify({ success: true, post: data }, null, 2)
+                }
+            ]
+        };
+    }
+    if (name === 'update_post_transcript') {
+        const ids = Array.isArray(args.postIds) && args.postIds.length > 0
+            ? args.postIds
+            : args.postId
+                ? [args.postId]
+                : [];
+        if (ids.length === 0) {
+            throw new Error('Provide either postId or postIds');
+        }
+        const { data, error } = await supabase
+            .from('content_posts')
+            .update({
+            transcript: args.transcript,
+            updated_at: new Date().toISOString()
+        })
+            .in('id', ids)
+            .eq('account_id', accountId)
+            .select('id, title, status, updated_at');
+        if (error)
+            throw new Error(`Failed to update transcript: ${error.message}`);
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({ success: true, updated_count: data?.length || 0, updated_posts: data || [] }, null, 2)
                 }
             ]
         };
