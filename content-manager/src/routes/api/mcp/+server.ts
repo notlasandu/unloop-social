@@ -59,7 +59,47 @@ function buildServer(): McpServer {
 	return server;
 }
 
-async function handleMcpRequest(request: Request, url: URL): Promise<Response> {
+export const OPTIONS: RequestHandler = async () => {
+	return new Response(null, { status: 204, headers: corsHeaders() });
+};
+
+export const GET: RequestHandler = async () => {
+	return new Response(
+		JSON.stringify({
+			jsonrpc: '2.0',
+			error: { code: -32000, message: 'Method not allowed: stateless MCP server uses POST only.' },
+			id: null
+		}),
+		{
+			status: 405,
+			headers: {
+				'Content-Type': 'application/json',
+				Allow: 'POST, OPTIONS',
+				...corsHeaders()
+			}
+		}
+	);
+};
+
+export const DELETE: RequestHandler = async () => {
+	return new Response(
+		JSON.stringify({
+			jsonrpc: '2.0',
+			error: { code: -32000, message: 'Method not allowed: stateless MCP server has no sessions.' },
+			id: null
+		}),
+		{
+			status: 405,
+			headers: {
+				'Content-Type': 'application/json',
+				Allow: 'POST, OPTIONS',
+				...corsHeaders()
+			}
+		}
+	);
+};
+
+export const POST: RequestHandler = async ({ request, url }) => {
 	if (!checkAuth(request, url)) {
 		return new Response(JSON.stringify({ error: 'Unauthorized' }), {
 			status: 401,
@@ -70,17 +110,12 @@ async function handleMcpRequest(request: Request, url: URL): Promise<Response> {
 	const server = buildServer();
 	const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
 	await server.connect(transport);
-	const response = await transport.handleRequest(request);
-
-	const newHeaders = new Headers(response.headers);
-	for (const [k, v] of Object.entries(corsHeaders())) newHeaders.set(k, v);
-	return new Response(response.body, { status: response.status, headers: newHeaders });
-}
-
-export const OPTIONS: RequestHandler = async () => {
-	return new Response(null, { status: 204, headers: corsHeaders() });
+	try {
+		const response = await transport.handleRequest(request);
+		const newHeaders = new Headers(response.headers);
+		for (const [k, v] of Object.entries(corsHeaders())) newHeaders.set(k, v);
+		return new Response(response.body, { status: response.status, headers: newHeaders });
+	} finally {
+		await server.close().catch(() => {});
+	}
 };
-
-export const POST: RequestHandler = async ({ request, url }) => handleMcpRequest(request, url);
-export const GET: RequestHandler = async ({ request, url }) => handleMcpRequest(request, url);
-export const DELETE: RequestHandler = async ({ request, url }) => handleMcpRequest(request, url);
