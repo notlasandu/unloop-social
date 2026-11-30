@@ -2,23 +2,37 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { allTools, handleTool } from '$lib/server/mcp/tools.js';
 import type { RequestHandler } from './$types';
+import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+
+function safeEqual(a: string, b: string): boolean {
+	const bufA = Buffer.from(a);
+	const bufB = Buffer.from(b);
+	if (bufA.length !== bufB.length) return false;
+	return timingSafeEqual(bufA, bufB);
+}
 
 function checkAuth(request: Request, url: URL): boolean {
 	const secret = process.env.MCP_SECRET || process.env.CRON_SECRET;
-	if (!secret) return true;
+	if (!secret) return false;
+
 	const header = request.headers.get('authorization') || '';
-	const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;
-	const apiKey = request.headers.get('x-api-key');
-	const queryKey = url.searchParams.get('key') || url.searchParams.get('secret');
-	return bearer === secret || apiKey === secret || queryKey === secret;
+	const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+	const apiKey = request.headers.get('x-api-key')?.trim() || null;
+	const queryKey = (url.searchParams.get('key') || url.searchParams.get('secret'))?.trim() || null;
+
+	const candidate = bearer || apiKey || queryKey;
+	if (!candidate) return false;
+	return safeEqual(candidate, secret);
 }
 
 function corsHeaders() {
 	return {
 		'Access-Control-Allow-Origin': '*',
 		'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-		'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, MCP-Protocol-Version, Mcp-Session-Id'
+		'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, MCP-Protocol-Version, Mcp-Session-Id',
+		'Cache-Control': 'no-store',
+		'X-Content-Type-Options': 'nosniff'
 	};
 }
 
@@ -101,10 +115,17 @@ export const DELETE: RequestHandler = async () => {
 
 export const POST: RequestHandler = async ({ request, url }) => {
 	if (!checkAuth(request, url)) {
-		return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-			status: 401,
-			headers: { 'Content-Type': 'application/json', ...corsHeaders() }
-		});
+		return new Response(
+			JSON.stringify({
+				jsonrpc: '2.0',
+				error: { code: -32001, message: 'Unauthorized: missing or invalid MCP token.' },
+				id: null
+			}),
+			{
+				status: 401,
+				headers: { 'Content-Type': 'application/json', ...corsHeaders() }
+			}
+		);
 	}
 
 	const server = buildServer();
