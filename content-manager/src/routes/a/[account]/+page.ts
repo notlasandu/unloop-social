@@ -98,6 +98,7 @@ export const load: PageLoad = async ({ params }) => {
 			account,
 			postsData,
 			rawData,
+			syncError: snapshot.sync_error || null,
 			bullseyeData,
 			postAnalysisData,
 			postTranscripts,

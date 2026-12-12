@@ -1,6 +1,7 @@
 export interface SyncResult {
   success: boolean;
   updated: boolean;
+  tokenError?: boolean;
   reason?: string;
   last_updated?: string;
   error?: string;

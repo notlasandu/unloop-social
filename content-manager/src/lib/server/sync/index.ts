@@ -28,17 +28,31 @@ export async function syncAccount(accountId = 'copiumbuilder', force = false): P
   }
 }
 
+function isTokenError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err || '');
+  return (
+    message.includes('Missing Meta Access Token') ||
+    message.includes('OAuthException') ||
+    message.includes('"code":190') ||
+    message.includes('Error validating access token') ||
+    message.includes('Session has expired') ||
+    message.includes('Invalid OAuth access token') ||
+    message.includes('permission(s) must be granted') ||
+    message.includes('401 Unauthorized')
+  );
+}
+
 async function executeAccountSync(accountId: string, force: boolean): Promise<SyncResult> {
   const supabase = getServerSupabase();
 
   if (!force) {
     const { data: snapshot } = await supabase
       .from('account_latest_snapshots')
-      .select('updated_at')
+      .select('updated_at, sync_error')
       .eq('account_id', accountId)
       .maybeSingle();
 
-    if (snapshot?.updated_at) {
+    if (snapshot?.updated_at && !snapshot?.sync_error) {
       const lastSyncTime = new Date(snapshot.updated_at).getTime();
       const oneHourMs = 60 * 60 * 1000;
       if (Date.now() - lastSyncTime < oneHourMs) {
@@ -84,10 +98,29 @@ async function executeAccountSync(accountId: string, force: boolean): Promise<Sy
       last_updated: nowIso
     };
   } catch (err: any) {
+    const message = err?.message || 'Unknown sync error';
+    const tokenError = isTokenError(err);
+
+    if (tokenError) {
+      try {
+        await supabase.rpc('set_account_sync_error', {
+          p_account_id: accountId,
+          p_sync_error: {
+            type: 'token_error',
+            message,
+            occurred_at: new Date().toISOString()
+          }
+        });
+      } catch (rpcErr) {
+        console.warn(`[sync] Failed to persist token error for ${accountId}:`, rpcErr);
+      }
+    }
+
     return {
       success: false,
       updated: false,
-      error: err?.message || 'Unknown sync error'
+      tokenError,
+      error: message
     };
   }
 }

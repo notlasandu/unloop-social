@@ -28,9 +28,14 @@
   let isCalendarOpen = $state(false);
   let isSyncing = $state(false);
   let lastUpdated = $state<string | null>(null);
+  let syncError = $state<{ type?: string; message?: string; occurred_at?: string } | null>(null);
 
   $effect(() => {
     lastUpdated = rawData?.last_updated || null;
+  });
+
+  $effect(() => {
+    syncError = data.syncError || null;
   });
 
   async function triggerSync() {
@@ -44,8 +49,15 @@
       });
       const result = await res.json();
       if (result.success && result.updated) {
+        syncError = null;
         lastUpdated = result.last_updated;
         await invalidateAll();
+      } else if (result.tokenError) {
+        syncError = {
+          type: 'token_error',
+          message: result.error,
+          occurred_at: new Date().toISOString()
+        };
       }
     } catch {
     } finally {
@@ -114,6 +126,30 @@
     <PageNavAside hasTrends={historicalStats.length > 0} />
 
     <main class="flex-1 min-w-0 pb-20 lg:pb-8">
+      {#if syncError}
+        <div
+          role="alert"
+          class="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3.5 text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/50 dark:text-rose-100"
+        >
+          <div class="flex items-start gap-3">
+            <svg class="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd" />
+            </svg>
+            <div class="min-w-0 flex-1 text-sm">
+              <p class="font-semibold">Meta Access Token Invalid or Expired</p>
+              <p class="mt-1 text-rose-800/90 dark:text-rose-200/90">
+                Daily sync for <span class="font-mono font-medium">{data.account}</span> failed because the Meta access token is wrong, expired, or missing required permissions. Update the token to restore syncing and clear this notice.
+              </p>
+              {#if syncError.message}
+                <p class="mt-1.5 break-words font-mono text-xs text-rose-700/80 dark:text-rose-300/80">
+                  {syncError.message}
+                </p>
+              {/if}
+            </div>
+          </div>
+        </div>
+      {/if}
+
       <div id="profile" class="scroll-mt-20">
         <ProfileHero 
           igProfile={profileInfo} 

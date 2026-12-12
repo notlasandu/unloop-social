@@ -25,10 +25,27 @@ async function handleSync(accountParam: string, force: boolean) {
       }
     }
     const allSuccessful = results.every((r) => r.success);
-    return { success: allSuccessful, count: results.length, results };
+    const anySuccessful = results.some((r) => r.success);
+    return {
+      success: allSuccessful,
+      anySuccessful,
+      partial: !allSuccessful && anySuccessful,
+      count: results.length,
+      results
+    };
   }
 
   return await syncAccount(accountParam, force);
+}
+
+function getHttpStatus(result: Record<string, any>): number {
+  if ('results' in result) {
+    return 200;
+  }
+  if (result.tokenError) {
+    return 200;
+  }
+  return result.success ? 200 : 500;
 }
 
 export const POST: RequestHandler = async ({ request, url }) => {
@@ -43,8 +60,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
     }
 
     const result = await handleSync(account, force);
-    const status = (result as any).success ? 200 : 500;
-    return json(result, { status });
+    return json(result, { status: getHttpStatus(result as Record<string, any>) });
   } catch (err: any) {
     return json({ success: false, updated: false, error: err?.message || 'Internal server error' }, { status: 500 });
   }
@@ -60,8 +76,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
     const force = url.searchParams.get('force') === 'true';
 
     const result = await handleSync(account, force);
-    const status = (result as any).success ? 200 : 500;
-    return json(result, { status });
+    return json(result, { status: getHttpStatus(result as Record<string, any>) });
   } catch (err: any) {
     return json({ success: false, updated: false, error: err?.message || 'Internal server error' }, { status: 500 });
   }
