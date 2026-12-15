@@ -210,6 +210,23 @@ CREATE TABLE IF NOT EXISTS public.unlock_attempts (
 );
 
 -- ==========================================
+-- 13. Table: public.dm_link_executions
+-- Purpose: Maps each outbound DM link (?ref=<id>) to the Instagram recipient
+-- and automation so external analytics (unloop-data) can resolve visits.
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.dm_link_executions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  automation_id UUID REFERENCES public.automations(id) ON DELETE SET NULL,
+  recipient_id TEXT NOT NULL,
+  recipient_username TEXT,
+  target_url TEXT NOT NULL,
+  trigger_source TEXT,
+  platform TEXT DEFAULT 'ig',
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
 -- Indexes for performance
 -- ==========================================
 CREATE INDEX IF NOT EXISTS idx_automations_trigger_source ON public.automations(trigger_source);
@@ -218,6 +235,7 @@ CREATE INDEX IF NOT EXISTS idx_content_pool_user_sequence ON public.content_pool
 CREATE INDEX IF NOT EXISTS idx_scheduler_next_run ON public.scheduler_config(next_run_at);
 CREATE INDEX IF NOT EXISTS idx_reels_posts_user_status ON public.reels_posts(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_unlock_attempts_updated ON public.unlock_attempts(updated_at);
+CREATE INDEX IF NOT EXISTS idx_dm_link_executions_recipient ON public.dm_link_executions(recipient_id, created_at DESC);
 
 -- ==========================================
 -- Storage Bucket: reels
@@ -383,6 +401,11 @@ CREATE POLICY "dm_queue_select_own" ON public.dm_queue
   FOR SELECT TO anon, authenticated
   USING (user_id = (current_setting('request.jwt.claims', true)::json->>'sub')::text);
 
+-- dm_link_executions
+CREATE POLICY "dm_link_executions_select_own" ON public.dm_link_executions
+  FOR SELECT TO anon, authenticated
+  USING (user_id = (current_setting('request.jwt.claims', true)::json->>'sub')::bigint);
+
 -- Now enable RLS on every table. With policies above, anon reads are
 -- either per-user (ownership check) or denied (no policies defined).
 -- Service-role key bypasses RLS for the server-side routes.
@@ -398,6 +421,7 @@ ALTER TABLE public.scheduler_config ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reels_posts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dm_queue ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.unlock_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dm_link_executions ENABLE ROW LEVEL SECURITY;
 
 -- =========================================================================
 -- RPC: bump_unlock_attempt -- atomic increment with TTL reset

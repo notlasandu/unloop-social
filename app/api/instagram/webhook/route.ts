@@ -18,6 +18,7 @@ import {
 } from "@/lib/instagram-api"
 import { generateAIReply } from "@/lib/ai-reply"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
+import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -102,10 +103,11 @@ function matchesMedia(specificMediaId: string | null | undefined, targetMediaId:
 async function sendAutomationResponse(
   token: string,
   recipient: { id?: string; comment_id?: string },
-  content: any,
-  opts: { skipTyping?: boolean; platform?: 'ig' | 'fb' } = {},
+  rawContent: any,
+  opts: { skipTyping?: boolean; platform?: 'ig' | 'fb'; tracking?: LinkTrackingContext } = {},
 ) {
   const platform = opts.platform || 'ig'
+  const content = opts.tracking ? await injectTrackedLinks(rawContent, opts.tracking) : rawContent
   const delaySeconds = Number(content.delay_seconds) || 0
   const useTyping = content.typing_indicator === true && recipient.id && !opts.skipTyping
 
@@ -513,7 +515,18 @@ export async function POST(request: NextRequest) {
 
                         if (followCheck.follows) {
                           console.log(`[webhook] ✅ Comment by follower @${senderId}: delivering content directly for rule "${match.name}"`)
-                          await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, { platform })
+                          await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
+                            platform,
+                            tracking: {
+                              userId: user.id,
+                              automationId: match.id,
+                              recipientId: senderId,
+                              recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                              triggerSource: "comment",
+                              platform,
+                              accessToken: user.access_token,
+                            },
+                          })
                         } else {
                           console.log(`[webhook] 🔒 Comment follower gate: @${senderId} is not following — sending opt-in prompt for rule "${match.name}"`)
                           const optIn = resolveOptInMessage(content.opt_in_message, content.opt_in_button, user.ai_context, match.name)
@@ -540,7 +553,18 @@ export async function POST(request: NextRequest) {
                         }
                       } else {
                         console.log(`[webhook] ✅ Follower gate not required: delivering content directly for comment by @${senderId} on rule "${match.name}"`)
-                        await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, { platform })
+                        await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
+                          platform,
+                          tracking: {
+                            userId: user.id,
+                            automationId: match.id,
+                            recipientId: senderId,
+                            recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                            triggerSource: "comment",
+                            platform,
+                            accessToken: user.access_token,
+                          },
+                        })
                       }
                     }
         }
@@ -606,7 +630,16 @@ export async function POST(request: NextRequest) {
               if (followCheck.follows) {
                 console.log(`[webhook] ✅ Story follower gate: @${senderId} is already following! Delivering content directly.`)
                 await clearUnlockAttempts(unlockKey(senderId, match.id))
-                await sendAutomationResponse(user.access_token, { id: senderId }, content)
+                await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                  tracking: {
+                    userId: user.id,
+                    automationId: match.id,
+                    recipientId: senderId,
+                    triggerSource: "story",
+                    platform: "ig",
+                    accessToken: user.access_token,
+                  },
+                })
               } else {
                 console.log(`[webhook] 🔒 Story follower gate: @${senderId} is not following — sending gate prompt`)
                 const greeting = resolveFollowGreeting(content.follow_gate_message, user.ai_context, user.username, 'ig')
@@ -635,7 +668,16 @@ export async function POST(request: NextRequest) {
               }
             } else {
               // No follower check required — send normally
-              await sendAutomationResponse(user.access_token, { id: senderId }, content)
+              await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                tracking: {
+                  userId: user.id,
+                  automationId: match.id,
+                  recipientId: senderId,
+                  triggerSource: "story",
+                  platform: "ig",
+                  accessToken: user.access_token,
+                },
+              })
             }
           }
         }
@@ -924,7 +966,17 @@ export async function POST(request: NextRequest) {
                         if (followCheck.follows) {
                           await clearUnlockAttempts(attemptKey)
                           console.log(`[webhook] ✅ Content claimed by follower @${senderId} on rule "${match.name}" — delivering content`)
-                          const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, { platform: currentPlatform })
+                          const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                            platform: currentPlatform,
+                            tracking: {
+                              userId: user.id,
+                              automationId: match.id,
+                              recipientId: senderId,
+                              triggerSource: "dm",
+                              platform: currentPlatform,
+                              accessToken: user.access_token,
+                            },
+                          })
                           const conv = await incomingSaved
                           if (result?.ok && conv) {
                             try {
@@ -984,7 +1036,17 @@ export async function POST(request: NextRequest) {
                       } else {
                         await clearUnlockAttempts(attemptKey)
                         console.log(`[webhook] ✅ Content claimed by @${senderId} on rule "${match.name}" — delivering content`)
-                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, { platform: currentPlatform })
+                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                          platform: currentPlatform,
+                          tracking: {
+                            userId: user.id,
+                            automationId: match.id,
+                            recipientId: senderId,
+                            triggerSource: "dm",
+                            platform: currentPlatform,
+                            accessToken: user.access_token,
+                          },
+                        })
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
@@ -1011,7 +1073,17 @@ export async function POST(request: NextRequest) {
                       if (followCheck.follows) {
                         await clearUnlockAttempts(attemptKey)
                         console.log(`[webhook] ✅ Follow confirmed: delivering unlocked content to @${senderId} for rule "${match.name}"`)
-                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, { platform: currentPlatform })
+                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                          platform: currentPlatform,
+                          tracking: {
+                            userId: user.id,
+                            automationId: match.id,
+                            recipientId: senderId,
+                            triggerSource: "dm",
+                            platform: currentPlatform,
+                            accessToken: user.access_token,
+                          },
+                        })
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
@@ -1081,7 +1153,17 @@ export async function POST(request: NextRequest) {
                       if (followCheck.follows) {
                         console.log(`[webhook] ✅ DM follower gate: @${senderId} is already following! Delivering content directly.`)
                         await clearUnlockAttempts(attemptKey)
-                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, { platform: currentPlatform })
+                        const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                          platform: currentPlatform,
+                          tracking: {
+                            userId: user.id,
+                            automationId: match.id,
+                            recipientId: senderId,
+                            triggerSource: "dm",
+                            platform: currentPlatform,
+                            accessToken: user.access_token,
+                          },
+                        })
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
@@ -1139,7 +1221,17 @@ export async function POST(request: NextRequest) {
                       }
                     } else {
                       // No follower check required
-                      const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, { platform: currentPlatform })
+                      const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
+                        platform: currentPlatform,
+                        tracking: {
+                          userId: user.id,
+                          automationId: match.id,
+                          recipientId: senderId,
+                          triggerSource: "dm",
+                          platform: currentPlatform,
+                          accessToken: user.access_token,
+                        },
+                      })
                       const conv = await incomingSaved
                       if (result?.ok && conv) {
                         try {

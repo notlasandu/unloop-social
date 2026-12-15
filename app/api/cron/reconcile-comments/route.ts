@@ -9,6 +9,7 @@ import {
   replyToComment,
   sleep,
 } from "@/lib/instagram-api"
+import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 
 const DEFAULT_PUBLIC_REPLIES = ["Check your DMs! 📥", "Sent! 🔥", "Check inbox! ✨", "Sent you a DM!"]
 
@@ -51,10 +52,11 @@ function parseContent(raw: any) {
 async function sendAutomationResponse(
   token: string,
   recipient: { id?: string; comment_id?: string },
-  content: any,
-  opts: { skipTyping?: boolean; platform?: "ig" | "fb" } = {},
+  rawContent: any,
+  opts: { skipTyping?: boolean; platform?: "ig" | "fb"; tracking?: LinkTrackingContext } = {},
 ) {
   const platform = opts.platform || "ig"
+  const content = opts.tracking ? await injectTrackedLinks(rawContent, opts.tracking) : rawContent
   const delaySeconds = Number(content.delay_seconds) || 0
   const useTyping = content.typing_indicator === true && recipient.id && !opts.skipTyping
 
@@ -254,7 +256,18 @@ async function handleReconcile(request: NextRequest) {
 
         // 2. Send private DM if applicable
         if (replyMode !== "public_only") {
-          await sendAutomationResponse(user.access_token, { comment_id: comment.id }, content, { platform: "ig" })
+          await sendAutomationResponse(user.access_token, { comment_id: comment.id }, content, {
+            platform: "ig",
+            tracking: {
+              userId: user.id,
+              automationId: matchedRule.id,
+              recipientId: senderId,
+              recipientUsername: senderUsername,
+              triggerSource: "comment",
+              platform: "ig",
+              accessToken: user.access_token,
+            },
+          })
         }
 
         // 3. Cache into post_comments
