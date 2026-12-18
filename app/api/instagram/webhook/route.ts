@@ -19,6 +19,7 @@ import {
 import { generateAIReply } from "@/lib/ai-reply"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
+import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -503,7 +504,15 @@ export async function POST(request: NextRequest) {
                     // ===== COMMENT AUTOMATION (MANYCHAT PATTERN) =====
                     // Step 1: Public reply (if enabled)
                     if (replyMode !== "dm_only") {
-                      await replyToComment(user.access_token, commentId, getPublicReply(), platform)
+                      const publicText = getPublicReply()
+                      const replyRes = await replyToComment(user.access_token, commentId, publicText, platform)
+                      if (replyRes.ok) {
+                        await appendCommentReply(
+                          supabase,
+                          commentId,
+                          buildCommentReplyRecord(replyRes.id, user.username, publicText),
+                        )
+                      }
                     }
 
                     // Step 2: Private reply to comment

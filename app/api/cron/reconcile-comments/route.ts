@@ -10,6 +10,7 @@ import {
   sleep,
 } from "@/lib/instagram-api"
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
+import { buildCommentReplyRecord, type CommentReplyRecord } from "@/lib/comment-replies"
 
 const DEFAULT_PUBLIC_REPLIES = ["Check your DMs! 📥", "Sent! 🔥", "Check inbox! ✨", "Sent you a DM!"]
 
@@ -166,8 +167,11 @@ async function handleReconcile(request: NextRequest) {
   }
 
   const reconciled: any[] = []
+  const blindMedia: Array<{ media_id: string; media_type: string; api_comments_count: number }> = []
   const now = Date.now()
   const cutoffTime = now - 48 * 60 * 60 * 1000 // look back 48 hours
+
+  console.log(`[reconcile] Starting comment reconciliation for @${user.username || user.id} (${mediaIdMap.size} media IDs)`)
 
   // 4. Inspect each media's recent comments
   for (const [mediaId, rules] of mediaIdMap.entries()) {
@@ -176,13 +180,31 @@ async function handleReconcile(request: NextRequest) {
 
     try {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${mediaId}/comments?fields=id,text,from,timestamp,like_count,hidden&limit=50&access_token=${user.access_token}`,
+        `https://graph.facebook.com/v21.0/${mediaId}?fields=id,media_type,comments_count,comments.limit(50){id,text,from,timestamp,like_count,hidden}&access_token=${user.access_token}`,
         { signal: AbortSignal.timeout(10000) },
       )
       const json = await res.json()
-      if (!json.data || !Array.isArray(json.data)) continue
+      if (json.error) {
+        console.warn(`[reconcile] Graph API error for media ${mediaId}:`, JSON.stringify(json.error))
+        continue
+      }
 
-      for (const comment of json.data) {
+      const commentsList = Array.isArray(json.comments?.data) ? json.comments.data : []
+      const apiCommentsCount = Number(json.comments_count) || 0
+
+      if (apiCommentsCount > 0 && commentsList.length === 0) {
+        console.warn(
+          `[reconcile] ⚠️ Media ${mediaId} (${json.media_type || "unknown"}) reports comments_count=${apiCommentsCount} but Meta returned 0 comments`,
+        )
+        blindMedia.push({
+          media_id: mediaId,
+          media_type: json.media_type || "unknown",
+          api_comments_count: apiCommentsCount,
+        })
+        continue
+      }
+
+      for (const comment of commentsList) {
         if (!comment.id || !comment.text) continue
 
         // Check timeframe: must be within last 48 hours
@@ -245,13 +267,17 @@ async function handleReconcile(request: NextRequest) {
         const replyMode = content.reply_mode || "both"
 
         // 1. Send public reply if applicable
+        const savedReplies: CommentReplyRecord[] = []
         if (replyMode !== "dm_only") {
           const pool: string[] =
             Array.isArray(content.public_replies) && content.public_replies.filter(Boolean).length > 0
               ? content.public_replies.filter(Boolean)
               : DEFAULT_PUBLIC_REPLIES
           const publicText = pickRandom(pool)
-          await replyToComment(user.access_token, comment.id, publicText, "ig")
+          const replyRes = await replyToComment(user.access_token, comment.id, publicText, "ig")
+          if (replyRes.ok) {
+            savedReplies.push(buildCommentReplyRecord(replyRes.id, user.username, publicText))
+          }
         }
 
         // 2. Send private DM if applicable
@@ -270,7 +296,7 @@ async function handleReconcile(request: NextRequest) {
           })
         }
 
-        // 3. Cache into post_comments
+        // 3. Cache into post_comments (including any automated public reply sent)
         try {
           await supabase.from("post_comments").upsert(
             {
@@ -282,6 +308,8 @@ async function handleReconcile(request: NextRequest) {
               sender_id: senderId,
               sender_username: senderUsername,
               text: comment.text,
+              replies: savedReplies,
+              reply_count: savedReplies.length,
               created_at: comment.timestamp || new Date().toISOString(),
               updated_at: new Date().toISOString(),
             },
@@ -305,11 +333,17 @@ async function handleReconcile(request: NextRequest) {
     }
   }
 
+  console.log(
+    `[reconcile] Completed: scanned=${mediaIdMap.size}, reconciled=${reconciled.length}, blind_media=${blindMedia.length}`,
+  )
+
   return NextResponse.json({
     success: true,
     scanned_media_count: mediaIdMap.size,
     reconciled_count: reconciled.length,
     reconciled,
+    blind_media_count: blindMedia.length,
+    blind_media: blindMedia,
     ran_at: new Date().toISOString(),
   })
 }
