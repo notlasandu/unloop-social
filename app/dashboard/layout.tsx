@@ -56,7 +56,7 @@ export default function DashboardLayout({
                     <MobileNav username={username || "User"} profilePic={profilePic} onLogout={logout} />
                 </header>
 
-                <main className="dashboard-canvas flex-1 relative overflow-x-hidden overflow-y-auto">
+                <main className="dashboard-canvas flex-1 relative overflow-x-clip">
                     {children}
                 </main>
             </div>

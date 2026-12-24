@@ -84,7 +84,7 @@ export default function AutomationsPage() {
 
   const filtered = rules.filter(rule => `${rule.name} ${rule.trigger_value} ${rule.response_content?.message || ""}`.toLowerCase().includes(query.toLowerCase()))
   const button = "rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-  return <div className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
+  return <div className={`mx-auto px-5 py-8 sm:px-8 sm:py-10 ${edit || creatingNew ? "max-w-7xl" : "max-w-5xl"}`}>
     <header className="mb-8 flex items-start justify-between gap-4">
       <div><h1 className="text-2xl font-semibold tracking-tight">Auto replies</h1><p className="mt-1.5 text-sm text-muted-foreground">A keyword comes in. Your answer goes out.</p></div>
       <div className="flex items-center gap-3">
