@@ -596,24 +596,27 @@ export async function POST(request: NextRequest) {
                             },
                           })
                         } else {
-                          console.log(`[webhook] 🔒 Comment follower gate: @${senderId} is not following — sending opt-in prompt for rule "${match.name}"`)
-                          const optIn = resolveOptInMessage(content.opt_in_message, content.opt_in_button, user.ai_context, match.name)
-                          const buttonTitle = (optIn.buttonTitle || "Send me the guide").slice(0, 20)
-                          
-                          // Send Quick Reply chip so tapping sends a REAL text message instead of a dropped postback
-                          const qrResult = await sendTextDM(
+                          console.log(`[webhook] 🔒 Comment follower gate: @${senderId} is not following — sending 1-step follow-gate postback for rule "${match.name}"`)
+                          const greeting = resolveFollowGreeting(content.follow_gate_message, user.ai_context, user.username, platform)
+                          const btnRes = await sendButtonTemplateDM(
                             user.access_token,
                             { comment_id: commentId },
-                            optIn.text,
-                            [{ title: buttonTitle, payload: `CLAIM_CONTENT_${match.id}` }],
+                            greeting.fullText,
+                            [{ type: "postback", title: "Following", payload: `UNLOCK_CONTENT_${match.id}` }],
                             platform,
                           )
-                          if (!qrResult.ok) {
-                            await sendButtonTemplateDM(
+                          if (!btnRes.ok && !btnRes.isConversationRejected) {
+                            await sendCardDM(
                               user.access_token,
                               { comment_id: commentId },
-                              optIn.text,
-                              [{ type: "postback", title: buttonTitle, payload: `CLAIM_CONTENT_${match.id}` }],
+                              buildFollowGateCard({
+                                username: user.username,
+                                ruleId: match.id,
+                                title: greeting.title,
+                                subtitle: greeting.subtitle,
+                                platform,
+                                pageId: user.page_id,
+                              }),
                               platform,
                             )
                           }
