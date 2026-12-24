@@ -289,21 +289,7 @@ export async function POST(request: NextRequest) {
     const signature = request.headers.get("x-hub-signature-256")
     console.log(`[webhook] Signature Header: ${signature}`)
 
-    // 1. Log every raw incoming hit directly to Supabase webhook_events table
     const supabase = await getSupabaseServerClient()
-    try {
-      await supabase.from("webhook_events").insert({
-        event_type: "raw_incoming",
-        data: {
-          signature,
-          rawBody: rawBody.slice(0, 50000),
-          headers: Object.fromEntries(request.headers.entries()),
-          time: new Date().toISOString(),
-        },
-      })
-    } catch (err) {
-      console.warn("[webhook] Failed to log raw event to webhook_events:", err)
-    }
 
     if (!isValidSignature(rawBody, signature)) {
       // Hash prefixes are safe to log and let us tell a wrong secret from a mutated body.
@@ -315,6 +301,16 @@ export async function POST(request: NextRequest) {
         `[webhook] 401: ${!signature ? "no x-hub-signature-256 header" : "signature mismatch"}; ` +
           `secrets configured: ${APP_SECRETS.length}; received=${signature?.slice(7, 19) ?? "-"} computed=[${computed}] bodyLen=${rawBody.length}`,
       )
+      try {
+        await supabase.from("webhook_events").insert({
+          event_type: "signature_error",
+          data: {
+            signature,
+            rawBody: rawBody.slice(0, 10000),
+            time: new Date().toISOString(),
+          },
+        })
+      } catch {}
       if (process.env.DISABLE_WEBHOOK_SIGNATURE_CHECK === "true") {
         console.warn("[webhook] SIGNATURE CHECK BYPASSED — remove DISABLE_WEBHOOK_SIGNATURE_CHECK after debugging")
       } else {
@@ -322,15 +318,35 @@ export async function POST(request: NextRequest) {
       }
     }
     const body = JSON.parse(rawBody)
+
+    // Log slim metadata summary (full rawBody only when DEBUG_WEBHOOK_LOGGING=true)
+    try {
+      const debugFull = process.env.DEBUG_WEBHOOK_LOGGING === "true"
+      await supabase.from("webhook_events").insert({
+        event_type: "raw_incoming",
+        data: debugFull
+          ? { signature, rawBody: rawBody.slice(0, 50000), time: new Date().toISOString() }
+          : {
+              object: body.object || null,
+              entry_ids: Array.isArray(body.entry) ? body.entry.map((e: any) => e.id) : [],
+              has_messaging: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.messaging)) : false,
+              has_changes: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.changes)) : false,
+              time: new Date().toISOString(),
+            },
+      })
+    } catch (err) {
+      console.warn("[webhook] Failed to log event to webhook_events:", err)
+    }
+
     if (!body.entry) return NextResponse.json({ ok: true })
     // Ensure schema is up-to-date on every cold start (idempotent, no-op if all tables exist)
     ensureSchema().catch((e) => console.warn("[webhook] ensureSchema failed:", e?.message))
 
     for (const entry of body.entry) {
-      // Skip pure system events (echo / read / delivery)
+      // Skip pure read/delivery receipts; allow is_echo through so outgoing replies are saved
       if (entry.messaging) {
         const isSystemEvent = entry.messaging.every(
-          (event: any) => event.read || event.delivery || (event.message && event.message.is_echo),
+          (event: any) => event.read || event.delivery,
         )
         if (isSystemEvent) continue
       }
@@ -697,7 +713,88 @@ export async function POST(request: NextRequest) {
       // ============================================================
       if (entry.messaging) {
         for (const event of entry.messaging) {
-          if (event.read || event.delivery || event.reaction || event.message?.is_echo) continue
+          if (event.read || event.delivery || event.reaction) continue
+
+          // Persist outgoing manual/app replies (is_echo) without triggering automations
+          if (event.message?.is_echo) {
+            const contactId = event.recipient?.id ? String(event.recipient.id) : null
+            const echoText =
+              event.message?.text?.trim() ||
+              (Array.isArray(event.message?.attachments) && event.message.attachments.length > 0 ? "[Attachment]" : "")
+            if (!contactId || !echoText) continue
+
+            const isFb = body.object === "page" || String(event.sender?.id) === String(user.page_id)
+            const dmPlatform = isFb ? "facebook" : "instagram"
+            const msgCreatedAt =
+              typeof event.timestamp === "number"
+                ? new Date(event.timestamp > 1e12 ? event.timestamp : event.timestamp * 1000).toISOString()
+                : new Date().toISOString()
+
+            try {
+              const { data: existing } = await supabase
+                .from("conversations")
+                .select("id")
+                .eq("user_id", user.id)
+                .eq("platform", dmPlatform)
+                .eq("recipient_id", contactId)
+                .maybeSingle()
+
+              let convId = existing?.id
+              if (!convId) {
+                let realUsername = `cnt_${contactId.slice(0, 5)}...`
+                if (!isFb) {
+                  const profile = await fetchProfile(user.access_token, contactId)
+                  if (profile?.username) realUsername = profile.username
+                }
+                const { data: newConv } = await supabase
+                  .from("conversations")
+                  .insert({
+                    user_id: user.id,
+                    recipient_id: contactId,
+                    recipient_username: realUsername,
+                    platform: dmPlatform,
+                    last_message_snippet: echoText.slice(0, 150),
+                    last_message_at: msgCreatedAt,
+                    updated_at: new Date().toISOString(),
+                  })
+                  .select("id")
+                  .single()
+                convId = newConv?.id
+              } else {
+                await supabase
+                  .from("conversations")
+                  .update({
+                    last_message_at: msgCreatedAt,
+                    last_message_snippet: echoText.slice(0, 150),
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq("id", convId)
+              }
+
+              if (convId) {
+                await supabase.from("messages").upsert(
+                  {
+                    id: event.message?.mid || `mid_echo_${Date.now()}_${Math.random()}`,
+                    conversation_id: convId,
+                    user_id: user.id,
+                    sender_id: String(event.sender?.id || user.business_account_id || user.page_id),
+                    sender_username: user.username || "Me",
+                    content: echoText,
+                    platform: dmPlatform,
+                    sender_type: "user",
+                    is_from_instagram: !isFb,
+                    attachments: event.message?.attachments || null,
+                    status: "delivered",
+                    created_at: msgCreatedAt,
+                  },
+                  { onConflict: "id", ignoreDuplicates: true },
+                )
+              }
+            } catch (err) {
+              console.error("[webhook] Failed to save echo message:", err)
+            }
+            continue
+          }
 
           const senderId = event.sender.id
           if (senderId === webhookId || senderId === user.business_account_id || senderId === user.page_id) continue
@@ -762,22 +859,26 @@ export async function POST(request: NextRequest) {
                 .update({
                   last_message_at: new Date().toISOString(),
                   last_message_snippet: triggerValue.slice(0, 150),
+                  updated_at: new Date().toISOString(),
                 })
                 .eq("id", existing.id)
             }
 
             if (conv) {
-              await supabase.from("messages").insert({
-                id: event.message?.mid || `mid_${Date.now()}_${Math.random()}`,
-                conversation_id: conv.id,
-                user_id: user.id,
-                sender_id: senderId,
-                sender_username: "User",
-                content: triggerValue,
-                platform: dmPlatform,
-                sender_type: "contact",
-                is_from_instagram: !isFb,
-              })
+              await supabase.from("messages").upsert(
+                {
+                  id: event.message?.mid || `mid_${Date.now()}_${Math.random()}`,
+                  conversation_id: conv.id,
+                  user_id: user.id,
+                  sender_id: senderId,
+                  sender_username: "User",
+                  content: triggerValue,
+                  platform: dmPlatform,
+                  sender_type: "contact",
+                  is_from_instagram: !isFb,
+                },
+                { onConflict: "id", ignoreDuplicates: true },
+              )
             }
           } catch (err) {
             console.error("[webhook] Failed to save incoming message", err)
@@ -933,15 +1034,17 @@ export async function POST(request: NextRequest) {
                           const result = await sendTextDM(user.access_token, { id: senderId }, aiReply)
                           if (result?.ok && conv) {
                             try {
-                              await supabase.from("messages").insert({
-                                id: `mid_ai_${Date.now()}_${Math.random()}`,
+                              await supabase.from("messages").upsert({
+                                id: result.id || `mid_ai_${Date.now()}_${Math.random()}`,
                                 conversation_id: conv.id,
                                 user_id: user.id,
-                                sender_id: user.business_account_id,
+                                sender_id: String(user.business_account_id),
                                 sender_username: user.username,
                                 content: aiReply,
-                                is_from_instagram: false,
-                              })
+                                platform: dmPlatform,
+                                sender_type: "bot",
+                                is_from_instagram: !isFb,
+                              }, { onConflict: "id", ignoreDuplicates: true })
                             } catch (e) {
                               console.error("[webhook] Failed to save AI reply", e)
                             }
@@ -989,15 +1092,17 @@ export async function POST(request: NextRequest) {
                           const conv = await incomingSaved
                           if (result?.ok && conv) {
                             try {
-                              await supabase.from("messages").insert({
-                                id: `mid_reply_${Date.now()}_${Math.random()}`,
+                              await supabase.from("messages").upsert({
+                                id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
                                 conversation_id: conv.id,
                                 user_id: user.id,
-                                sender_id: isFb ? user.page_id : user.business_account_id,
+                                sender_id: String(isFb ? user.page_id : user.business_account_id),
                                 sender_username: user.username,
                                 content: responsePreviewText(content),
+                                platform: dmPlatform,
+                                sender_type: "bot",
                                 is_from_instagram: !isFb,
-                              })
+                              }, { onConflict: "id", ignoreDuplicates: true })
                             } catch (e) {}
                           }
                           continue
@@ -1030,15 +1135,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: btnRes?.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: greeting.fullText,
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                         continue
@@ -1059,15 +1166,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: responsePreviewText(content),
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                         continue
@@ -1096,15 +1205,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: responsePreviewText(content),
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                         continue
@@ -1139,15 +1250,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: btnRes?.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: notFollowedMsg,
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                         continue
@@ -1176,15 +1289,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (result?.ok && conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: responsePreviewText(content),
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                       } else {
@@ -1216,15 +1331,17 @@ export async function POST(request: NextRequest) {
                         const conv = await incomingSaved
                         if (btnRes?.ok && conv) {
                           try {
-                            await supabase.from("messages").insert({
-                              id: `mid_reply_${Date.now()}_${Math.random()}`,
+                            await supabase.from("messages").upsert({
+                              id: btnRes.id || `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
-                              sender_id: isFb ? user.page_id : user.business_account_id,
+                              sender_id: String(isFb ? user.page_id : user.business_account_id),
                               sender_username: user.username,
                               content: greeting.fullText,
+                              platform: dmPlatform,
+                              sender_type: "bot",
                               is_from_instagram: !isFb,
-                            })
+                            }, { onConflict: "id", ignoreDuplicates: true })
                           } catch (e) {}
                         }
                       }
@@ -1244,15 +1361,17 @@ export async function POST(request: NextRequest) {
                       const conv = await incomingSaved
                       if (result?.ok && conv) {
                         try {
-                          await supabase.from("messages").insert({
-                            id: `mid_reply_${Date.now()}_${Math.random()}`,
+                          await supabase.from("messages").upsert({
+                            id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
                             conversation_id: conv.id,
                             user_id: user.id,
-                            sender_id: isFb ? user.page_id : user.business_account_id,
+                            sender_id: String(isFb ? user.page_id : user.business_account_id),
                             sender_username: user.username,
                             content: responsePreviewText(content),
+                            platform: dmPlatform,
+                            sender_type: "bot",
                             is_from_instagram: !isFb,
-                          })
+                          }, { onConflict: "id", ignoreDuplicates: true })
                         } catch (e) {
                           console.error("[webhook] Failed to save outgoing message", e)
                         }

@@ -48,10 +48,14 @@ CREATE TABLE IF NOT EXISTS public.conversations (
   user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   recipient_id TEXT NOT NULL,
   recipient_username TEXT NOT NULL,
+  platform TEXT DEFAULT 'instagram',
+  thread_id TEXT,
+  last_message_snippet TEXT,
+  unread_count INTEGER DEFAULT 0,
   last_message_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+  last_synced_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (user_id, recipient_id)
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ==========================================
@@ -64,6 +68,10 @@ CREATE TABLE IF NOT EXISTS public.messages (
   sender_id TEXT NOT NULL,
   sender_username TEXT NOT NULL,
   content TEXT NOT NULL,
+  platform TEXT DEFAULT 'instagram',
+  sender_type TEXT DEFAULT 'contact',
+  attachments JSONB,
+  status TEXT DEFAULT 'delivered',
   is_from_instagram BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -229,6 +237,13 @@ CREATE TABLE IF NOT EXISTS public.dm_link_executions (
 -- ==========================================
 -- Indexes for performance
 -- ==========================================
+CREATE INDEX IF NOT EXISTS idx_conversations_user_platform_recipient ON public.conversations(user_id, platform, recipient_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_user_platform_last_msg ON public.conversations(user_id, platform, last_message_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_user_last_msg ON public.conversations(user_id, last_message_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_thread_id ON public.conversations(thread_id) WHERE thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_conv_created_desc ON public.messages(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_user_sender_created ON public.messages(user_id, sender_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_webhook_events_processed_at ON public.webhook_events(processed_at);
 CREATE INDEX IF NOT EXISTS idx_automations_trigger_source ON public.automations(trigger_source);
 CREATE INDEX IF NOT EXISTS idx_automations_user_source ON public.automations(user_id, trigger_source);
 CREATE INDEX IF NOT EXISTS idx_content_pool_user_sequence ON public.content_pool(user_id, sequence_index);
@@ -444,6 +459,21 @@ BEGIN
   RETURNING count INTO v_count;
 
   RETURN v_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.prune_old_webhook_events(p_days INTEGER DEFAULT 14)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted INTEGER;
+BEGIN
+  DELETE FROM public.webhook_events
+  WHERE processed_at < NOW() - make_interval(days => p_days);
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
 END;
 $$;
 

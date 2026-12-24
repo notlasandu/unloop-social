@@ -1,11 +1,17 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 
+const DEFAULT_LIMIT = 30
+const MAX_LIMIT = 100
+
 export async function GET(request: NextRequest) {
     try {
         const userId = request.nextUrl.searchParams.get("userId")
         const platform = request.nextUrl.searchParams.get("platform")
         const search = request.nextUrl.searchParams.get("search")
+        const cursor = request.nextUrl.searchParams.get("cursor")
+        const rawLimit = Number(request.nextUrl.searchParams.get("limit"))
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT
 
         if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
 
@@ -13,23 +19,40 @@ export async function GET(request: NextRequest) {
 
         let query = supabase
             .from("conversations")
-            .select("*")
+            .select("id, user_id, recipient_id, recipient_username, platform, thread_id, last_message_snippet, unread_count, last_message_at, created_at, updated_at")
             .eq("user_id", userId)
             .order("last_message_at", { ascending: false })
+            .limit(limit + 1)
 
         if (platform && platform !== "all") {
             query = query.eq("platform", platform)
         }
 
-        if (search) {
-            query = query.ilike("recipient_username", `%${search}%`)
+        if (search && search.trim()) {
+            const q = search.trim()
+            query = query.or(`recipient_username.ilike.%${q}%,last_message_snippet.ilike.%${q}%`)
         }
 
-        const { data: conversations, error } = await query
+        if (cursor) {
+            query = query.lt("last_message_at", cursor)
+        }
+
+        const { data: rows, error } = await query
 
         if (error) throw error
 
-        return NextResponse.json(conversations)
+        const list = rows || []
+        const hasMore = list.length > limit
+        const items = hasMore ? list.slice(0, limit) : list
+        const nextCursor = hasMore ? items[items.length - 1]?.last_message_at ?? null : null
+
+        // Return array directly when no pagination params are requested for backwards compatibility,
+        // or return paginated envelope when paginated=true is passed.
+        if (request.nextUrl.searchParams.get("paginated") === "true") {
+            return NextResponse.json({ items, nextCursor, hasMore })
+        }
+
+        return NextResponse.json(items)
     } catch (error) {
         console.error("[Inbox] Conversations GET error:", error)
         return NextResponse.json({ error: "Failed to fetch conversations" }, { status: 500 })

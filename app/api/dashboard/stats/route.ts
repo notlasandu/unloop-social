@@ -27,19 +27,19 @@ export async function GET(request: NextRequest) {
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
 
-        // 4. Messages Sent (where is_from_instagram is false, implying bot/system sent it)
+        // 4. Messages Sent (outbound replies from user or bot)
         const sentQuery = supabase
             .from("messages")
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
-            .eq("is_from_instagram", false)
+            .in("sender_type", ["user", "bot"])
 
-        // 5. Recent Activity (Last 5 messages sent by bot)
+        // 5. Recent Activity (Last 5 outbound messages)
         const recentQuery = supabase
             .from("messages")
             .select("id, content, created_at, sender_username, conversation_id, recipient:conversations(recipient_username)")
             .eq("user_id", userId)
-            .eq("is_from_instagram", false)
+            .in("sender_type", ["user", "bot"])
             .order("created_at", { ascending: false })
             .limit(5)
 

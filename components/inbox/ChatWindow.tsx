@@ -22,6 +22,9 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
     const [sending, setSending] = useState(false)
     const [isAutomationOpen, setIsAutomationOpen] = useState(false)
     const [automations, setAutomations] = useState<any[]>([])
+    const [hasOlder, setHasOlder] = useState(false)
+    const [oldestCursor, setOldestCursor] = useState<string | null>(null)
+    const [loadingOlder, setLoadingOlder] = useState(false)
     const messagesContainerRef = useRef<HTMLDivElement>(null)
 
     useEffect(() => {
@@ -29,11 +32,17 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
 
         const fetchMessages = async () => {
             setLoading(true)
+            setHasOlder(false)
+            setOldestCursor(null)
             try {
-                const res = await fetch(`/api/inbox/messages?conversationId=${conversationId}`)
+                const res = await fetch(`/api/inbox/messages?conversationId=${conversationId}&paginated=true&limit=40`)
                 const data = await res.json()
                 if (Array.isArray(data)) {
                     setMessages(data)
+                } else if (data && Array.isArray(data.items)) {
+                    setMessages(data.items)
+                    setHasOlder(Boolean(data.hasMore))
+                    setOldestCursor(data.nextCursor ?? null)
                 }
             } catch (error) {
                 console.error("Failed to load messages", error)
@@ -44,6 +53,30 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
 
         fetchMessages()
     }, [conversationId])
+
+    const handleLoadOlder = async () => {
+        if (!conversationId || !oldestCursor || loadingOlder) return
+        setLoadingOlder(true)
+        try {
+            const params = new URLSearchParams({
+                conversationId,
+                paginated: "true",
+                limit: "40",
+                before: oldestCursor,
+            })
+            const res = await fetch(`/api/inbox/messages?${params.toString()}`)
+            const data = await res.json()
+            if (data && Array.isArray(data.items)) {
+                setMessages((prev) => [...data.items, ...prev])
+                setHasOlder(Boolean(data.hasMore))
+                setOldestCursor(data.nextCursor ?? null)
+            }
+        } catch (error) {
+            console.error("Failed to load older messages", error)
+        } finally {
+            setLoadingOlder(false)
+        }
+    }
 
     // Fetch automations for quick reply
     useEffect(() => {
@@ -156,6 +189,20 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
 
             {/* Messages Area */}
             <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 md:space-y-6">
+                {hasOlder && !loading && (
+                    <div className="flex justify-center">
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleLoadOlder}
+                            disabled={loadingOlder}
+                            className="text-xs text-muted-foreground"
+                        >
+                            {loadingOlder ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+                            Load older messages
+                        </Button>
+                    </div>
+                )}
                 {loading ? (
                     <div className="flex justify-center py-10">
                         <Loader2 className="w-8 h-8 text-muted-foreground animate-spin" />

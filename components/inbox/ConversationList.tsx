@@ -18,26 +18,50 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
   const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform>("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
-  const fetchConversations = async () => {
+  const fetchConversations = async (opts?: { cursor?: string | null; append?: boolean }) => {
     if (!userId) return
+    const append = Boolean(opts?.append)
+    if (append) setLoadingMore(true)
     try {
-      const res = await fetch(`/api/inbox/conversations?userId=${userId}`)
+      const params = new URLSearchParams({
+        userId,
+        paginated: "true",
+        limit: "30",
+      })
+      if (platformFilter !== "all") params.set("platform", platformFilter)
+      if (searchQuery.trim()) params.set("search", searchQuery.trim())
+      if (opts?.cursor) params.set("cursor", opts.cursor)
+
+      const res = await fetch(`/api/inbox/conversations?${params.toString()}`)
       const data = await res.json()
       if (Array.isArray(data)) {
-        setConversations(data)
+        setConversations(append ? (prev) => [...prev, ...data] : data)
+        setHasMore(false)
+        setNextCursor(null)
+      } else if (data && Array.isArray(data.items)) {
+        setConversations(append ? (prev) => [...prev, ...data.items] : data.items)
+        setHasMore(Boolean(data.hasMore))
+        setNextCursor(data.nextCursor ?? null)
       }
     } catch (error) {
       console.error("Failed to load conversations", error)
     } finally {
       setLoading(false)
       setIsRefreshing(false)
+      setLoadingMore(false)
     }
   }
 
   useEffect(() => {
-    fetchConversations()
-  }, [userId])
+    const timer = setTimeout(() => {
+      fetchConversations()
+    }, searchQuery ? 250 : 0)
+    return () => clearTimeout(timer)
+  }, [userId, platformFilter, searchQuery])
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -151,6 +175,20 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
               </div>
             )
           })
+        )}
+        {hasMore && (
+          <div className="pt-2 pb-1 flex justify-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => fetchConversations({ cursor: nextCursor, append: true })}
+              disabled={loadingMore}
+              className="text-xs text-muted-foreground w-full"
+            >
+              {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+              Load more conversations
+            </Button>
+          </div>
         )}
       </div>
     </div>
