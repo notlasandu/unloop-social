@@ -34,7 +34,7 @@ const DEFAULT_PUBLIC_REPLIES = [
 ]
 
 const DEFAULT_FOLLOW_GATE_MESSAGE =
-  "Thanks 🙌 මේක මගෙ followersලට විතරයි — @{username} follow කරලා පහළ button එක tap කරන්න 👇"
+  'Thanks for commenting "{keyword}" 🙌 මේක මගෙ followersලට විතරයි — @{username} follow කරලා පහළ button එක tap කරන්න 👇'
 
 const STEPS = [
   { key: "trigger", label: "When", sub: "Choose what starts it" },
@@ -931,7 +931,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                       </div>
                     )}
                     <label className="block space-y-1">
-                      <span className="text-xs font-medium text-foreground">Follower gate message <span className="text-muted-foreground font-normal">(supports {"{username}"})</span></span>
+                      <span className="text-xs font-medium text-foreground">Follower gate message <span className="text-muted-foreground font-normal">(supports {"{keyword}"} and {"{username}"})</span></span>
                       <textarea
                         value={followGateMessage}
                         onChange={(e) => setFollowGateMessage(e.target.value)}

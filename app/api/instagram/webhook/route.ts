@@ -274,13 +274,18 @@ function resolveFollowGreeting(
     } catch {}
   }
   if (!raw) {
-    const thanksPrefix = keyword ? `"${keyword}" comment එකට thanks 🙌` : "Thanks 🙌"
+    const thanksPrefix = keyword ? `Thanks for commenting "${keyword}" 🙌` : "Thanks 🙌"
     raw = platform === 'fb'
       ? `${thanksPrefix} මේක මගෙ followersලට විතරයි — page එක follow කරලා පහළ button එක tap කරන්න 👇`
       : `${thanksPrefix} මේක මගෙ followersලට විතරයි — @${username || "copiumbuilder"} follow කරලා පහළ button එක tap කරන්න 👇`
   }
-  if (username) {
-    raw = raw.replace(/{username}/g, username)
+  raw = raw.replace(/{username}/g, username || "copiumbuilder")
+  if (keyword) {
+    raw = raw.replace(/{keyword}|\(keyword\)/gi, keyword)
+  } else {
+    raw = raw
+      .replace(/\s*for commenting\s*["']?(?:{keyword}|\(keyword\))["']?/gi, "")
+      .replace(/{keyword}|\(keyword\)/gi, "")
   }
 
   const defaultCardTitle = platform === 'fb' ? "Follow our page to unlock" : "Follow to unlock 🔓"
