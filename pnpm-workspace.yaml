@@ -1,6 +1,5 @@
 packages:
   - "."
-  - "content-manager"
   - "packages/*"
 
 

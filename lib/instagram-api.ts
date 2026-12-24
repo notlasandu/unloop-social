@@ -24,7 +24,14 @@ export interface SendResult {
   ok: boolean
   id?: string
   error?: any
+  code?: number
+  subcode?: number
+  isUnconfirmed?: boolean
+  isConversationRejected?: boolean
 }
+
+const CONVERSATION_REJECTION_RE =
+  /outside of allowed window|invalid for a private reply|requested user cannot be found/i
 
 async function post(path: string, token: string, body: any, platform: 'ig' | 'fb' = 'ig'): Promise<SendResult> {
   const graphUrl = platform === 'fb' ? FB_GRAPH : IG_GRAPH;
@@ -37,13 +44,20 @@ async function post(path: string, token: string, body: any, platform: 'ig' | 'fb
     })
     const json = await res.json()
     if (!res.ok || json.error) {
+      const errObj = json.error || {}
+      const code: number | undefined = typeof errObj.code === "number" ? errObj.code : undefined
+      const subcode: number | undefined = typeof errObj.error_subcode === "number" ? errObj.error_subcode : undefined
+      const msg = String(errObj.message || `HTTP ${res.status}`)
+      const isConversationRejected =
+        CONVERSATION_REJECTION_RE.test(msg) || (code === 100 && subcode === 2534001)
+      const isUnconfirmed = code === 1 || res.status >= 500
       console.error(`[api] ${path} failed:`, JSON.stringify(json.error))
-      return { ok: false, error: json.error || `HTTP ${res.status}` }
+      return { ok: false, error: json.error || msg, code, subcode, isUnconfirmed, isConversationRejected }
     }
     return { ok: true, id: json.id || json.message_id }
   } catch (e) {
     console.error(`[api] ${path} network error:`, e)
-    return { ok: false, error: e }
+    return { ok: false, error: e, isUnconfirmed: true }
   }
 }
 

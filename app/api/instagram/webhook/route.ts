@@ -91,10 +91,17 @@ function keywordMatches(triggerValue: string, text: string): boolean {
     })
 }
 
-function matchesMedia(specificMediaId: string | null | undefined, targetMediaId: string | null | undefined): boolean {
-  if (!specificMediaId || !targetMediaId) return false
+function matchesMedia(
+  specificMediaId: string | null | undefined,
+  targetMediaId: string | null | undefined,
+  originalMediaId?: string | null,
+): boolean {
+  if (!specificMediaId) return false
   const ids = specificMediaId.split(",").map((s: string) => s.trim()).filter(Boolean)
-  return ids.includes(targetMediaId)
+  return Boolean(
+    (targetMediaId && ids.includes(targetMediaId)) ||
+    (originalMediaId && ids.includes(originalMediaId)),
+  )
 }
 
 // ============================================================
@@ -134,7 +141,7 @@ async function sendAutomationResponse(
           [{ type: "web_url", url: content.link_url, title: btnTitle }],
           platform
         )
-        if (!result?.ok && recipient.comment_id) {
+        if (!result?.ok && !result?.isConversationRejected && recipient.comment_id) {
           result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
         }
       } else {
@@ -153,7 +160,7 @@ async function sendAutomationResponse(
         [{ type: "web_url", url: content.link_url, title: btnTitle }],
         platform
       )
-      if (!result?.ok && recipient.comment_id) {
+      if (!result?.ok && !result?.isConversationRejected && recipient.comment_id) {
         result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
       }
     } else {
@@ -181,15 +188,22 @@ function responsePreviewText(content: any): string {
 // ============================================================
 // Follower Gate Verification & Message Resolver
 // ============================================================
+type FollowStatus = "following" | "not_following" | "unverifiable"
+
+const FOLLOW_RECHECK_DELAY_MS = Math.min(
+  Math.max(Number(process.env.FOLLOW_RECHECK_DELAY_MS) || 18000, 0),
+  30000,
+)
+
 async function verifyFollowStatus(
   igScopedId: string,
   pageAccessToken: string,
   platform: 'ig' | 'fb' = 'ig',
-): Promise<{ follows: boolean; error?: 'auth' | 'transient' }> {
+): Promise<{ status: FollowStatus; follows: boolean; error?: 'auth' | 'transient' }> {
   if (platform === 'fb') {
     // Facebook Graph API does not provide an is_user_follow_business endpoint for Pages.
     // The gate confirmation is completed when the user taps "Following" or sends confirmation.
-    return { follows: false }
+    return { status: 'not_following', follows: false }
   }
   try {
     const url = `https://graph.facebook.com/v21.0/${igScopedId}?fields=is_user_follow_business&access_token=${pageAccessToken}`
@@ -197,15 +211,19 @@ async function verifyFollowStatus(
     if (!response.ok) {
       const errorText = await response.text()
       console.error(`[webhook] Follow check failed for ${igScopedId}: ${response.status} ${errorText}`)
-      return { follows: false, error: 'auth' }
+      return { status: 'unverifiable', follows: false, error: 'auth' }
     }
     const data = await response.json()
+    if (typeof data.is_user_follow_business !== 'boolean') {
+      console.log(`[webhook] Follow check for ${igScopedId}: is_user_follow_business omitted => UNVERIFIABLE`)
+      return { status: 'unverifiable', follows: false }
+    }
     const follows = data.is_user_follow_business === true
     console.log(`[webhook] Follow check for ${igScopedId}: is_user_follow_business=${data.is_user_follow_business} => ${follows ? "FOLLOWS" : "NOT FOLLOWING"}`)
-    return { follows }
+    return { status: follows ? 'following' : 'not_following', follows }
   } catch (error: any) {
     console.error("[webhook] Error checking follow status:", error)
-    return { follows: false, error: 'transient' }
+    return { status: 'unverifiable', follows: false, error: 'transient' }
   }
 }
 
@@ -429,6 +447,10 @@ export async function POST(request: NextRequest) {
           const commentText = (isIgComment ? change.value.text : change.value.message).toLowerCase().trim()
           const senderId = change.value.from?.id
           const mediaId = isIgComment ? change.value.media?.id : change.value.post_id
+          const originalMediaId =
+            isIgComment && change.value.media?.original_media_id !== mediaId
+              ? change.value.media?.original_media_id
+              : undefined
           const parentId = change.value.parent_id || null
 
           if (!senderId || senderId === webhookId || senderId === user.business_account_id || senderId === user.page_id) continue
@@ -463,12 +485,12 @@ export async function POST(request: NextRequest) {
           // 3. Global reply-all (all posts)
           // 4. Global keyword match (all posts)
           let match = commentAutomations.find(
-            (a: any) => matchesMedia(a.specific_media_id, mediaId) && a.trigger_type === "reply_all",
+            (a: any) => matchesMedia(a.specific_media_id, mediaId, originalMediaId) && a.trigger_type === "reply_all",
           )
           if (!match) {
             match = commentAutomations.find(
               (a: any) =>
-                matchesMedia(a.specific_media_id, mediaId) &&
+                matchesMedia(a.specific_media_id, mediaId, originalMediaId) &&
                 a.trigger_type === "keyword" &&
                 keywordMatches(a.trigger_value, commentText),
             )
@@ -1184,13 +1206,22 @@ export async function POST(request: NextRequest) {
                     }
 
                     if (isUnlockEvent) {
-                      const followCheck = currentPlatform === 'ig'
+                      let followCheck = currentPlatform === 'ig'
                         ? await verifyFollowStatus(senderId, user.access_token, currentPlatform)
-                        : { follows: true }
+                        : { status: 'following' as FollowStatus, follows: true }
 
-                      if (followCheck.follows) {
+                      // Meta's is_user_follow_business lags 15-60s behind a brand-new follow.
+                      // Wait briefly and re-check once before rejecting someone who just tapped "Following".
+                      if (currentPlatform === 'ig' && followCheck.status === 'not_following' && FOLLOW_RECHECK_DELAY_MS > 0) {
+                        console.log(`[webhook] ⏳ Follow check returned false for @${senderId}; waiting ${FOLLOW_RECHECK_DELAY_MS}ms for Meta propagation...`)
+                        await sleep(FOLLOW_RECHECK_DELAY_MS)
+                        followCheck = await verifyFollowStatus(senderId, user.access_token, currentPlatform)
+                      }
+
+                      // Fail-open on 'unverifiable' after an explicit button tap so real followers aren't trapped by API quirks.
+                      if (followCheck.status === 'following' || followCheck.status === 'unverifiable') {
                         await clearUnlockAttempts(attemptKey)
-                        console.log(`[webhook] ✅ Follow confirmed: delivering unlocked content to @${senderId} for rule "${match.name}"`)
+                        console.log(`[webhook] ✅ Follow verified (${followCheck.status}): delivering unlocked content to @${senderId} for rule "${match.name}"`)
                         const result = await sendAutomationResponse(user.access_token, { id: senderId }, content, {
                           platform: currentPlatform,
                           tracking: {
