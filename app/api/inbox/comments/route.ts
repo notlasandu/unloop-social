@@ -1,18 +1,25 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 
+const DEFAULT_LIMIT = 50
+const MAX_LIMIT = 100
+
 export async function GET(request: NextRequest) {
     try {
         const userId = request.nextUrl.searchParams.get("userId")
         const platform = request.nextUrl.searchParams.get("platform")
         const postId = request.nextUrl.searchParams.get("postId")
+        const cursor = request.nextUrl.searchParams.get("cursor")
+        const rawLimit = Number(request.nextUrl.searchParams.get("limit"))
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT
 
         const supabase = await getSupabaseServerClient()
 
         let query = supabase
             .from("post_comments")
-            .select("*")
+            .select("id, user_id, platform, post_id, post_caption, post_media_url, post_permalink, parent_comment_id, sender_id, sender_username, text, like_count, reply_count, replies, created_at, updated_at")
             .order("created_at", { ascending: false })
+            .limit(limit + 1)
 
         if (userId) {
             query = query.eq("user_id", userId)
@@ -26,11 +33,59 @@ export async function GET(request: NextRequest) {
             query = query.eq("post_id", postId)
         }
 
-        const { data: comments, error } = await query
+        if (cursor) {
+            query = query.lt("created_at", cursor)
+        }
+
+        const { data: rows, error } = await query
 
         if (error) throw error
 
-        return NextResponse.json(comments || [])
+        const list = rows || []
+        const hasMore = list.length > limit
+        const items = hasMore ? list.slice(0, limit) : list
+        const nextCursor = hasMore ? items[items.length - 1]?.created_at ?? null : null
+
+        // Enrich any page rows still showing "Incoming Post" or missing thumbnails from content_posts
+        const missingPostIds = Array.from(
+            new Set(
+                items
+                    .filter((c) => !c.post_media_url || !c.post_caption || c.post_caption === "Incoming Post")
+                    .map((c) => c.post_id)
+                    .filter(Boolean)
+            )
+        )
+
+        if (missingPostIds.length > 0) {
+            const { data: posts } = await supabase
+                .from("content_posts")
+                .select("id, title, description, thumbnail, metadata")
+                .in("id", missingPostIds)
+
+            if (posts && posts.length > 0) {
+                const postMap = new Map(posts.map((p: any) => [p.id, p]))
+                for (const c of items) {
+                    const cp = postMap.get(c.post_id)
+                    if (!cp) continue
+                    const cap = (cp.description || cp.title || "").trim()
+                    if ((!c.post_caption || c.post_caption === "Incoming Post") && cap) {
+                        c.post_caption = cap.slice(0, 120)
+                    }
+                    if (!c.post_media_url && cp.thumbnail) {
+                        c.post_media_url = cp.thumbnail
+                    }
+                    if (!c.post_permalink && cp.metadata?.permalink) {
+                        c.post_permalink = cp.metadata.permalink
+                    }
+                }
+            }
+        }
+
+        if (request.nextUrl.searchParams.get("paginated") === "true") {
+            return NextResponse.json({ items, nextCursor, hasMore })
+        }
+
+        return NextResponse.json(items)
     } catch (error) {
         console.error("[Inbox Comments] GET error:", error)
         return NextResponse.json({ error: "Failed to fetch comments" }, { status: 500 })

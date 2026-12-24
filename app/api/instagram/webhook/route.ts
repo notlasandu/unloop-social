@@ -460,12 +460,33 @@ export async function POST(request: NextRequest) {
             const rawCommentText = isIgComment ? change.value.text : change.value.message
             const senderName = change.value.from?.name || change.value.from?.username || "User"
             const dbPlatform = isFbComment ? "facebook" : "instagram"
+
+            // Enrich post metadata from content_posts if already synced
+            let postCaption = "Incoming Post"
+            let postMediaUrl: string | null = null
+            let postPermalink: string | null = null
+            if (mediaId) {
+              const { data: contentPost } = await supabase
+                .from("content_posts")
+                .select("title, description, thumbnail, metadata")
+                .eq("id", mediaId)
+                .maybeSingle()
+              if (contentPost) {
+                const cap = (contentPost.description || contentPost.title || "").trim()
+                if (cap) postCaption = cap.slice(0, 120)
+                if (contentPost.thumbnail) postMediaUrl = contentPost.thumbnail
+                if (contentPost.metadata?.permalink) postPermalink = contentPost.metadata.permalink
+              }
+            }
+
             await supabase.from("post_comments").upsert({
               id: commentId,
               user_id: user.id,
               platform: dbPlatform,
               post_id: mediaId || "unknown",
-              post_caption: "Incoming Post",
+              post_caption: postCaption,
+              post_media_url: postMediaUrl,
+              post_permalink: postPermalink,
               parent_comment_id: parentId,
               sender_id: senderId,
               sender_username: senderName,

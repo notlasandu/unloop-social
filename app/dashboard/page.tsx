@@ -7,6 +7,13 @@ import { useInstagramSession } from "@/hooks/use-instagram-session"
 
 interface DashboardStats {
   metrics: { totalAutomations: number; activeTriggers: number; audienceReached: number; messagesSent: number }
+  pulse7d?: {
+    activeConversations: number
+    inboundMessages: number
+    outboundMessages: number
+    commentsReceived: number
+    responseRate: number
+  } | null
   recentActivity: Array<{ id: string; content: string; created_at: string; recipient?: { recipient_username: string } }>
 }
 
@@ -50,7 +57,27 @@ export default function DashboardPage() {
         </section>
 
         <aside className="space-y-6">
-          <section className="rounded-xl border border-border bg-card p-5"><div className="flex items-center gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-secondary"><Bot className="size-4" /></span><div><h2 className="text-sm font-semibold">Automation status</h2><p className="mt-0.5 text-xs text-muted-foreground">Your workspace is connected</p></div></div><dl className="mt-5 space-y-3 border-t border-border pt-4 text-sm"><div className="flex justify-between"><dt className="text-muted-foreground">Instagram</dt><dd className="flex items-center gap-1.5 font-medium"><span className="size-1.5 rounded-full bg-foreground" />Connected</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Running workflows</dt><dd className="font-medium">{metrics?.activeTriggers ?? 0}</dd></div></dl></section>
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 items-center justify-center rounded-lg bg-secondary"><Bot className="size-4" /></span>
+                <div>
+                  <h2 className="text-sm font-semibold">7-day pulse</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Surface engagement overview</p>
+                </div>
+              </div>
+              <Link href="/dashboard/analytics" className="text-xs font-medium text-muted-foreground hover:text-foreground">
+                Insights →
+              </Link>
+            </div>
+            <dl className="mt-5 space-y-3 border-t border-border pt-4 text-sm">
+              <div className="flex justify-between"><dt className="text-muted-foreground">Active threads (7d)</dt><dd className="font-medium">{stats?.pulse7d?.activeConversations ?? 0}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">Incoming DMs (7d)</dt><dd className="font-medium">{stats?.pulse7d?.inboundMessages ?? 0}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">Replies sent (7d)</dt><dd className="font-medium">{stats?.pulse7d?.outboundMessages ?? 0}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">Comments (7d)</dt><dd className="font-medium">{stats?.pulse7d?.commentsReceived ?? 0}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">Response rate (7d)</dt><dd className="font-medium">{stats?.pulse7d ? `${stats.pulse7d.responseRate}%` : "—"}</dd></div>
+            </dl>
+          </section>
           <section className="rounded-xl bg-primary p-5 text-primary-foreground"><h2 className="text-sm font-semibold">Build your next workflow</h2><p className="mt-2 text-xs leading-5 text-primary-foreground/75">Turn a comment, direct message, or story reply into an automatic response.</p><Link href="/dashboard/automations" className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold">Open workflow builder<ArrowRight className="size-3.5" /></Link></section>
         </aside>
       </div>

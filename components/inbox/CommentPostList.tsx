@@ -14,6 +14,9 @@ interface CommentPostListProps {
   onPlatformChange: (platform: "all" | InboxPlatform) => void
   onRefresh: () => void
   isRefreshing: boolean
+  hasMore?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
 }
 
 export function CommentPostList({
@@ -24,6 +27,9 @@ export function CommentPostList({
   onPlatformChange,
   onRefresh,
   isRefreshing,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: CommentPostListProps) {
   const posts = useMemo(() => {
     const postMap = new Map<string, {
@@ -137,6 +143,19 @@ export function CommentPostList({
               </div>
             )
           })
+        )}
+        {hasMore && onLoadMore && (
+          <div className="pt-2 pb-1 flex justify-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onLoadMore}
+              disabled={loadingMore}
+              className="text-xs text-muted-foreground w-full"
+            >
+              {loadingMore ? "Loading..." : "Load older comments"}
+            </Button>
+          </div>
         )}
       </div>
     </div>

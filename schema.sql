@@ -477,6 +477,97 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.get_workspace_insights(
+  p_user_id BIGINT,
+  p_days INTEGER DEFAULT 30
+)
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+WITH bounds AS (
+  SELECT
+    (CURRENT_DATE - GREATEST(COALESCE(p_days, 30), 1) + 1)::date AS start_date,
+    CURRENT_DATE::date AS end_date
+),
+days AS (
+  SELECT generate_series(b.start_date, b.end_date, INTERVAL '1 day')::date AS day
+  FROM bounds b
+),
+msg_daily AS (
+  SELECT
+    m.created_at::date AS day,
+    COUNT(*) FILTER (WHERE m.sender_type = 'contact') AS inbound,
+    COUNT(*) FILTER (WHERE m.sender_type IN ('user', 'bot')) AS outbound
+  FROM public.messages m, bounds b
+  WHERE m.user_id = p_user_id
+    AND m.created_at >= b.start_date::timestamptz
+  GROUP BY 1
+),
+cmt_daily AS (
+  SELECT
+    pc.created_at::date AS day,
+    COUNT(*) AS comments
+  FROM public.post_comments pc, bounds b
+  WHERE pc.user_id = p_user_id
+    AND pc.created_at >= b.start_date::timestamptz
+  GROUP BY 1
+),
+conv_stats AS (
+  SELECT
+    COUNT(*) AS total_people_reached,
+    COUNT(*) FILTER (WHERE c.last_message_at >= b.start_date::timestamptz) AS active_conversations,
+    COUNT(*) FILTER (
+      WHERE c.last_message_at >= b.start_date::timestamptz
+        AND EXISTS (
+          SELECT 1 FROM public.messages m
+          WHERE m.conversation_id = c.id
+            AND m.sender_type IN ('user', 'bot')
+            AND m.created_at >= b.start_date::timestamptz
+        )
+    ) AS replied_conversations
+  FROM public.conversations c, bounds b
+  WHERE c.user_id = p_user_id
+),
+totals AS (
+  SELECT
+    COALESCE(SUM(md.inbound), 0)::bigint AS inbound_messages,
+    COALESCE(SUM(md.outbound), 0)::bigint AS outbound_messages,
+    COALESCE((SELECT SUM(cd.comments) FROM cmt_daily cd), 0)::bigint AS comments_received
+  FROM msg_daily md
+)
+SELECT jsonb_build_object(
+  'days', GREATEST(COALESCE(p_days, 30), 1),
+  'summary', jsonb_build_object(
+    'activeConversations', cs.active_conversations,
+    'totalPeopleReached', cs.total_people_reached,
+    'inboundMessages', t.inbound_messages,
+    'outboundMessages', t.outbound_messages,
+    'commentsReceived', t.comments_received,
+    'responseRate', CASE
+      WHEN cs.active_conversations = 0 THEN 0
+      ELSE ROUND((cs.replied_conversations::numeric * 100.0) / cs.active_conversations, 1)
+    END
+  ),
+  'daily', COALESCE((
+    SELECT jsonb_agg(
+      jsonb_build_object(
+        'date', to_char(d.day, 'YYYY-MM-DD'),
+        'inbound', COALESCE(md.inbound, 0),
+        'outbound', COALESCE(md.outbound, 0),
+        'comments', COALESCE(cd.comments, 0)
+      )
+      ORDER BY d.day ASC
+    )
+    FROM days d
+    LEFT JOIN msg_daily md ON md.day = d.day
+    LEFT JOIN cmt_daily cd ON cd.day = d.day
+  ), '[]'::jsonb)
+)
+FROM conv_stats cs, totals t;
+$$;
+
 -- =========================================================================
 -- Periodic cleanup of stale unlock_attempts (older than 24h).
 -- Set up via Supabase pg_cron (Dashboard -> Database -> Extensions -> pg_cron), then:

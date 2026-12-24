@@ -17,28 +17,49 @@ export function CommentsView({ userId }: CommentsViewProps) {
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
   const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform>("all")
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
-  const fetchComments = async () => {
+  const fetchComments = async (opts?: { cursor?: string | null; append?: boolean }) => {
+    const append = Boolean(opts?.append)
+    if (append) setLoadingMore(true)
     try {
-      const res = await fetch(`/api/inbox/comments?userId=${userId}`)
+      const params = new URLSearchParams({
+        userId,
+        paginated: "true",
+        limit: "50",
+      })
+      if (platformFilter !== "all") params.set("platform", platformFilter)
+      if (opts?.cursor) params.set("cursor", opts.cursor)
+
+      const res = await fetch(`/api/inbox/comments?${params.toString()}`)
       const data = await res.json()
-      if (Array.isArray(data)) {
-        setComments(data)
-        if (data.length > 0 && !selectedPostId) {
-          setSelectedPostId(data[0].post_id)
-        }
+      const items: PostComment[] = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+        ? data.items
+        : []
+
+      setComments((prev) => (append ? [...prev, ...items] : items))
+      setHasMore(Boolean(!Array.isArray(data) && data?.hasMore))
+      setNextCursor(!Array.isArray(data) ? (data?.nextCursor ?? null) : null)
+
+      if (!append && items.length > 0 && !selectedPostId) {
+        setSelectedPostId(items[0].post_id)
       }
     } catch (e) {
       console.error("Failed to load comments", e)
     } finally {
       setLoading(false)
       setIsRefreshing(false)
+      setLoadingMore(false)
     }
   }
 
   useEffect(() => {
     fetchComments()
-  }, [userId])
+  }, [userId, platformFilter])
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -90,6 +111,9 @@ export function CommentsView({ userId }: CommentsViewProps) {
           onPlatformChange={(p) => setPlatformFilter(p)}
           onRefresh={handleRefresh}
           isRefreshing={isRefreshing}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={() => fetchComments({ cursor: nextCursor, append: true })}
         />
       </div>
 

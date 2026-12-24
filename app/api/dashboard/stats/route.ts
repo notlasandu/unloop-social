@@ -43,7 +43,20 @@ export async function GET(request: NextRequest) {
             .order("created_at", { ascending: false })
             .limit(5)
 
-        const results = await Promise.all([automationsQuery, activeQuery, audienceQuery, sentQuery, recentQuery])
+        // 6. Lightweight 7-day insights pulse (single aggregated RPC)
+        const pulseQuery = supabase.rpc("get_workspace_insights", {
+            p_user_id: Number(userId),
+            p_days: 7,
+        })
+
+        const results = await Promise.all([
+            automationsQuery,
+            activeQuery,
+            audienceQuery,
+            sentQuery,
+            recentQuery,
+            pulseQuery,
+        ])
         const failed = results.find(result => result.error)
         if (failed?.error) throw failed.error
         const [
@@ -52,6 +65,7 @@ export async function GET(request: NextRequest) {
             { count: audienceCount },
             { count: messagesSentCount },
             { data: recentMessages },
+            { data: pulse7d },
         ] = results
 
         return NextResponse.json({
@@ -61,6 +75,7 @@ export async function GET(request: NextRequest) {
                 audienceReached: audienceCount || 0,
                 messagesSent: messagesSentCount || 0,
             },
+            pulse7d: pulse7d?.summary || null,
             recentActivity: recentMessages || []
         })
     } catch (error) {
