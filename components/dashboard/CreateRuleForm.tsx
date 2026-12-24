@@ -33,6 +33,9 @@ const DEFAULT_PUBLIC_REPLIES = [
   "check your dm's"
 ]
 
+const DEFAULT_FOLLOW_GATE_MESSAGE =
+  "Thanks 🙌 මේක මගෙ followersලට විතරයි — @{username} follow කරලා පහළ button එක tap කරන්න 👇"
+
 const STEPS = [
   { key: "trigger", label: "When", sub: "Choose what starts it" },
   { key: "response", label: "Reply", sub: "Write what people receive" },
@@ -70,8 +73,8 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
 
   /* ---------- EXTRAS ---------- */
   const [name, setName] = useState("")
-  const [checkFollow, setCheckFollow] = useState(false)
-  const [followGateMessage, setFollowGateMessage] = useState("")
+  const [checkFollow, setCheckFollow] = useState(true)
+  const [followGateMessage, setFollowGateMessage] = useState(DEFAULT_FOLLOW_GATE_MESSAGE)
   const [optInMessage, setOptInMessage] = useState("")
   const [optInButton, setOptInButton] = useState("")
   const [delaySeconds, setDelaySeconds] = useState(0)
@@ -129,7 +132,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
     setPublicReplies(content.public_replies && content.public_replies.length > 0 ? content.public_replies : DEFAULT_PUBLIC_REPLIES)
     setIncludeReplies(content.include_replies === true)
     setCheckFollow(content.check_follow === true)
-    setFollowGateMessage(content.follow_gate_message || "")
+    setFollowGateMessage(content.follow_gate_message || DEFAULT_FOLLOW_GATE_MESSAGE)
     setOptInMessage(content.opt_in_message || "")
     setOptInButton(content.opt_in_button || "")
     setDelaySeconds(Number(content.delay_seconds) || 0)
@@ -928,11 +931,11 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                       </div>
                     )}
                     <label className="block space-y-1">
-                      <span className="text-xs font-medium text-foreground">Custom follower gate message <span className="text-muted-foreground font-normal">(optional)</span></span>
+                      <span className="text-xs font-medium text-foreground">Follower gate message <span className="text-muted-foreground font-normal">(supports {"{username}"})</span></span>
                       <textarea
                         value={followGateMessage}
                         onChange={(e) => setFollowGateMessage(e.target.value)}
-                        placeholder="Leave blank to use default greeting from Preferences..."
+                        placeholder={DEFAULT_FOLLOW_GATE_MESSAGE}
                         rows={2}
                         className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                       />

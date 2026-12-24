@@ -119,10 +119,10 @@ export function buildFollowGateCard(params: {
 }): IGCard {
   const isFb = params.platform === 'fb'
 
-  const defaultTitle = isFb ? "Follow our page to unlock" : "Follow to unlock"
+  const defaultTitle = isFb ? "Page එක follow කරන්න" : "Follow කරලා unlock කරගන්න"
   const defaultSubtitle = isFb
-    ? "Follow our Facebook page, then tap Following below!"
-    : `Follow @${params.username}, then tap Following below!`
+    ? "Follow කරලා පහළ Following tap කරන්න!"
+    : `@${params.username} follow කරලා පහළ Following tap කරන්න!`
 
   const title = (params.title ?? defaultTitle).slice(0, 80)
   const subtitle = (params.subtitle ?? defaultSubtitle).slice(0, 80)

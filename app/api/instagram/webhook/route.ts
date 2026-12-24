@@ -262,6 +262,7 @@ function resolveFollowGreeting(
   userAiContext?: string,
   username?: string,
   platform: 'ig' | 'fb' = 'ig',
+  keyword?: string,
 ): { title: string; subtitle: string; fullText: string } {
   let raw = ruleMessage?.trim()
   if (!raw && userAiContext) {
@@ -273,9 +274,10 @@ function resolveFollowGreeting(
     } catch {}
   }
   if (!raw) {
+    const thanksPrefix = keyword ? `"${keyword}" comment එකට thanks 🙌` : "Thanks 🙌"
     raw = platform === 'fb'
-      ? "Almost there! The guide is for followers 🙌 Follow our page, then tap the button below 👇"
-      : `Almost there! The guide is for followers 🙌 Follow @${username || "us"}, then tap the button below 👇`
+      ? `${thanksPrefix} මේක මගෙ followersලට විතරයි — page එක follow කරලා පහළ button එක tap කරන්න 👇`
+      : `${thanksPrefix} මේක මගෙ followersලට විතරයි — @${username || "copiumbuilder"} follow කරලා පහළ button එක tap කරන්න 👇`
   }
   if (username) {
     raw = raw.replace(/{username}/g, username)
@@ -289,7 +291,7 @@ function resolveFollowGreeting(
     subtitle = raw
   } else {
     title = raw.slice(0, 80)
-    subtitle = raw.slice(80, 160).trim() || (platform === 'fb' ? "Follow our page, then tap Following below!" : `Follow @${username || "us"}, then tap Following below!`)
+    subtitle = raw.slice(80, 160).trim() || (platform === 'fb' ? "Page එක follow කරලා Following tap කරන්න!" : `@${username || "copiumbuilder"} follow කරලා Following tap කරන්න!`)
   }
 
   return { title: title.slice(0, 80), subtitle: subtitle.slice(0, 80), fullText: raw }
@@ -597,7 +599,13 @@ export async function POST(request: NextRequest) {
                           })
                         } else {
                           console.log(`[webhook] 🔒 Comment follower gate: @${senderId} is not following — sending 1-step follow-gate postback for rule "${match.name}"`)
-                          const greeting = resolveFollowGreeting(content.follow_gate_message, user.ai_context, user.username, platform)
+                          const greeting = resolveFollowGreeting(
+                            content.follow_gate_message,
+                            user.ai_context,
+                            user.username,
+                            platform,
+                            (isIgComment ? change.value.text : change.value.message)?.trim(),
+                          )
                           const btnRes = await sendButtonTemplateDM(
                             user.access_token,
                             { comment_id: commentId },
@@ -1278,7 +1286,7 @@ export async function POST(request: NextRequest) {
                         const attempts = await bumpUnlockAttempt(attemptKey)
                         console.log(`[webhook] 🔒 Follow check failed for @${senderId} (attempt ${attempts}): user is not following yet`)
                         const notFollowedMsg = content.non_follower_message?.trim() ||
-                          `Almost there! We couldn't verify your follow yet. Please make sure you're following @${user.username || "us"}, then tap below 👇`
+                          `තාම follow කරලා නෑ වගේ 👀 @${user.username || "copiumbuilder"} follow කරලා ආයෙ පහළ button එක tap කරන්න 👇`
 
                         const btnRes = await sendButtonTemplateDM(
                           user.access_token,
