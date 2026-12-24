@@ -1,11 +1,12 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { ArrowLeft, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { ArrowLeft, Copy, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { QuickAutomationForm } from "@/components/dashboard/QuickAutomationForm"
 import { AssistantSettings } from "@/components/dashboard/AssistantSettings"
 import { CreateRuleForm } from "@/components/dashboard/CreateRuleForm"
+import { readCache, writeCache } from "@/lib/client-cache"
 import type { Automation } from "@/lib/types"
 
 export default function AutomationsPage() {
@@ -21,16 +22,46 @@ export default function AutomationsPage() {
   const [saved, setSaved] = useState(false)
   const refresh = useCallback(async () => {
     if (!userId) return
+    const cacheKey = `automations_${userId}`
+    const cached = readCache<Automation[]>(cacheKey, 60 * 1000)
+    if (cached.data && loading) {
+      setRules(cached.data)
+      setLoading(false)
+    }
     try {
       const response = await fetch(`/api/automations?userId=${userId}`)
       const data = await response.json()
       if (!response.ok || !Array.isArray(data)) throw new Error()
       setRules(data)
+      writeCache(cacheKey, data)
       setError("")
     } catch { setError("Could not load automations. Please retry.") }
     finally { setLoading(false) }
-  }, [userId])
+  }, [userId, loading])
   useEffect(() => { void refresh() }, [refresh])
+
+  async function duplicate(rule: Automation) {
+    if (busy || !userId) return
+    setBusy(rule.id)
+    try {
+      const response = await fetch("/api/automations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          name: `${rule.name} (copy)`,
+          trigger_source: rule.trigger_source,
+          trigger_type: rule.trigger_type,
+          trigger_value: rule.trigger_value,
+          content: rule.response_content,
+          specific_media_id: rule.specific_media_id ?? null,
+        }),
+      })
+      if (!response.ok) throw new Error()
+      await refresh()
+    } catch { setError("Could not duplicate that rule. Please try again.") }
+    finally { setBusy(null) }
+  }
 
   async function update(rule: Automation, remove = false) {
     if (busy) return
@@ -102,8 +133,9 @@ export default function AutomationsPage() {
               {deleting === rule.id ? <div className="flex items-center gap-2 text-xs"><span>Delete this reply?</span><button disabled={!!busy} onClick={() => void update(rule, true)} className="rounded-md bg-primary px-3 py-2 text-primary-foreground">Delete</button><button onClick={() => setDeleting(null)} className={button}>Cancel</button></div> :
                 <div className="flex items-center gap-1">
                   <button disabled={!!busy} onClick={() => void update(rule)} aria-label={`${rule.is_active ? "Pause" : "Activate"} ${rule.name}`} aria-pressed={rule.is_active} className="mr-2 flex min-w-16 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs">{busy === rule.id ? <Loader2 className="size-3 animate-spin" /> : <span className={`size-1.5 rounded-full ${rule.is_active ? "bg-foreground" : "bg-muted-foreground"}`} />}{rule.is_active ? "On" : "Paused"}</button>
-                  <button onClick={() => setEdit(rule)} aria-label={`Edit ${rule.name}`} className={button}><Pencil className="size-3.5" /></button>
-                  <button onClick={() => setDeleting(rule.id)} aria-label={`Delete ${rule.name}`} className={button}><Trash2 className="size-3.5" /></button>
+                  <button onClick={() => setEdit(rule)} aria-label={`Edit ${rule.name}`} title="Edit" className={button}><Pencil className="size-3.5" /></button>
+                  <button disabled={!!busy} onClick={() => void duplicate(rule)} aria-label={`Duplicate ${rule.name}`} title="Duplicate" className={button}><Copy className="size-3.5" /></button>
+                  <button onClick={() => setDeleting(rule.id)} aria-label={`Delete ${rule.name}`} title="Delete" className={button}><Trash2 className="size-3.5" /></button>
                 </div>}
             </div>)}
             {!filtered.length && <p className="py-8 text-sm text-muted-foreground">{query ? "No matching replies." : "No replies yet. Add your first keyword and answer above."}</p>}

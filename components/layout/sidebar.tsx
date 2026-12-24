@@ -13,6 +13,7 @@ const NAV = [
   { href: "/dashboard/inbox", label: "Conversations", icon: "/icons/chat.svg" },
   { href: "/dashboard/ice-breakers", label: "Conversation starters", icon: "/icons/squads.svg" },
   { href: "/dashboard/analytics", label: "Insights", icon: "/icons/analytics.svg" },
+  { href: "/dashboard/diagnostics", label: "Diagnostics", icon: "/icons/code.svg" },
   { href: "/dashboard/mcp", label: "MCP Engine & Docs", icon: "/icons/code.svg" },
 ]
 

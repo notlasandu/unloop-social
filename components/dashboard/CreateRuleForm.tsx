@@ -9,6 +9,9 @@ import {
   Globe
 } from "lucide-react"
 import { TagInput } from "@/components/ui/tag-input"
+import { RulePreviewPhone, type PreviewTab } from "@/components/dashboard/RulePreviewPhone"
+import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { readCache, writeCache } from "@/lib/client-cache"
 import type { ProButton, QuickReplyOption, Automation } from "@/lib/types"
 import { toast } from "sonner"
 
@@ -44,7 +47,8 @@ const STEPS = [
 
 export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: CreateRuleFormProps) {
   const isEditing = !!editRule
-  const [step, setStep] = useState(0)
+  const { username: sessionUsername, profilePic } = useInstagramSession()
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("dm")
 
   /* ---------- WHEN ---------- */
   const [triggers, setTriggers] = useState<string[]>([])
@@ -87,13 +91,21 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
   useEffect(() => {
     if (!userId) return
     let cancelled = false
-    setLoadingReels(true)
+    const cacheKey = `ig_media_${userId}`
+    const cached = readCache<any[]>(cacheKey, 5 * 60 * 1000)
+    if (cached.data && cached.data.length > 0) {
+      setReels(cached.data)
+      if (!cached.stale) return
+    } else {
+      setLoadingReels(true)
+    }
     fetch(`/api/instagram/media?userId=${userId}`)
       .then((r) => r.json())
       .then((j) => {
         if (cancelled) return
         const list = j.data && Array.isArray(j.data) ? j.data : Array.isArray(j) ? j : []
         setReels(list)
+        writeCache(cacheKey, list)
       })
       .catch(() => {})
       .finally(() => !cancelled && setLoadingReels(false))
@@ -193,17 +205,17 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
     (type === "text" ? messageText.trim().length > 0 : type === "card" ? cardTitle.trim().length > 0 : mediaUrl.trim().length > 0)
   const canSave = whenValid && thenValid && name.trim().length > 0
 
-  const stepValid = [
-    whenValid,  // step 0
-    thenValid,  // step 1
-    name.trim().length > 0, // step 2
-  ]
   const sourceLabel = triggerSource === "comment" ? "comment" : triggerSource === "dm" ? "direct message" : "story"
-  const validationHint = step === 0
+  const validationHint = !whenValid
     ? triggerSource === "comment" && (!hasSelectedReelOption || (mediaScope === "specific" && selectedReelIds.length === 0))
-      ? (mediaScope === "specific" && selectedReelIds.length === 0 ? "Select at least one post or reel to continue." : "Choose All posts or select specific content to continue.")
-      : needsKeywords && triggers.length === 0 ? "Add at least one keyword to continue." : ""
-    : step === 1 && !thenValid ? "Add the reply people should receive." : step === 2 && !name.trim() ? "Give this workflow a name before publishing." : ""
+      ? (mediaScope === "specific" && selectedReelIds.length === 0 ? "Select at least one post or reel." : "Choose All posts or select specific content.")
+      : needsKeywords && triggers.length === 0 ? "Add at least one keyword." : ""
+    : !thenValid ? "Add the reply people should receive." : !name.trim() ? "Give this workflow a name before publishing." : ""
+
+  const selectedPost = useMemo(() => {
+    if (mediaScope !== "specific" || selectedReelIds.length === 0) return reels[0] || null
+    return reels.find((r) => r.id === selectedReelIds[0]) || reels[0] || null
+  }, [reels, mediaScope, selectedReelIds])
 
   /* Plain-language summary sentence */
   const summary = useMemo(() => {
@@ -319,60 +331,29 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
   }
 
   return (
-    <div className="workflow-builder space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div><p className="text-xs text-muted-foreground">{isEditing ? "Editing workflow" : "New workflow"}</p><p className="mt-1 text-sm font-semibold capitalize">Started by an Instagram {sourceLabel}</p></div>
-        <span className="rounded-md bg-secondary px-2.5 py-1 text-xs font-medium">Step {step + 1} of {STEPS.length}</span>
-      </div>
-      {/* ── Sexy Stepper Timeline ── */}
-      <div className="relative border-b border-border py-3">
-        <div className="flex items-center justify-between gap-4 relative">
-          {STEPS.map((s, i) => {
-            const isActive = i === step
-            const isCompleted = i < step
-            return (
-              <div key={s.key} className="flex items-center gap-3 flex-1 last:flex-initial">
-                <button
-                  type="button"
-                  onClick={() => { if (i < step || stepValid[step]) setStep(i) }}
-                  className="flex items-center gap-3 group text-left focus:outline-none"
-                >
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold transition-colors ${
-                    isCompleted
-                      ? "bg-primary text-primary-foreground"
-                      : isActive
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground border border-border"
-                  }`}>
-                    {isCompleted ? <Check className="w-4 h-4 stroke-[3]" /> : i + 1}
-                  </div>
-                  <div className="hidden md:block">
-                    <p className={`text-xs font-semibold ${isActive ? "text-foreground" : "text-muted-foreground"}`}>
-                      {s.label}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground font-mono-ui">{s.sub}</p>
-                  </div>
-                </button>
-                {i < STEPS.length - 1 && (
-                  <div className="flex-1 h-[2px] mx-2 relative bg-muted rounded-full overflow-hidden">
-                    <div className={`absolute inset-y-0 left-0 transition-all duration-300 bg-primary ${
-                      isCompleted ? "w-full" : "w-0"
-                    }`} />
-                  </div>
-                )}
-              </div>
-            )
-          })}
+    <div className="workflow-builder space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <p className="text-xs text-muted-foreground">{isEditing ? "Editing workflow" : "New workflow"}</p>
+          <p className="mt-0.5 text-base font-semibold capitalize">Started by an Instagram {sourceLabel}</p>
         </div>
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={!canSave || saving}
+          className="inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-3.5 h-3.5 stroke-[2.5]" />}
+          {saving ? "Saving..." : isEditing ? "Save workflow" : "Publish workflow"}
+        </button>
       </div>
 
-      {/* ── Two Column Workspace ── */}
-      <div className={step === 1 && replyMode !== "public_only" ? "grid lg:grid-cols-[1fr_300px] xl:grid-cols-[1fr_340px] gap-6 xl:gap-8 items-start" : "grid grid-cols-1 gap-6 items-start"}>
-        {/* ── LEFT: Config Form ── */}
-        <div className="bg-card border border-border rounded-lg p-4 space-y-4 min-w-0">
-          {/* ===== STEP 1: TRIGGER ===== */}
-          {step === 0 && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
+      {/* ── Two Column Workspace (Single-Page Controls + Live Phone Preview) ── */}
+      <div className="grid lg:grid-cols-[1fr_310px] xl:grid-cols-[1fr_330px] gap-6 xl:gap-8 items-start">
+        {/* ── LEFT: All Sections on One Page ── */}
+        <div className="bg-card border border-border rounded-lg p-5 space-y-8 min-w-0">
+          {/* ===== SECTION 1: TRIGGER ===== */}
+          <div className="space-y-6">
               <StepHeader
                 number={1}
                 title={triggerSource === "comment" ? "Where should this workflow run?" : triggerSource === "dm" ? "Which messages should start it?" : "Which story action should start it?"}
@@ -633,12 +614,9 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                   )}
                 </div>
               )}
-            </div>
-          )}
-
-          {/* ===== STEP 2: RESPONSE ===== */}
-          {step === 1 && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
+          </div>
+          {/* ===== SECTION 2: RESPONSE ===== */}
+          <div className="space-y-6 pt-6 border-t border-border">
               <StepHeader
                 number={2}
                 title="What should people receive?"
@@ -877,12 +855,10 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                   )}
                 </div>
               )}
-            </div>
-          )}
+          </div>
 
-          {/* ===== STEP 3: SETTINGS ===== */}
-          {step === 2 && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
+          {/* ===== SECTION 3: SETTINGS ===== */}
+          <div className="space-y-6 pt-6 border-t border-border">
               <StepHeader
                 number={3}
                 title="Review and publish"
@@ -981,201 +957,54 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                                 When <span className="text-foreground font-semibold underline decoration-accent-yellow/40 decoration-2">{summary.who}</span>, we will <span className="text-accent-yellow-foreground font-semibold">{summary.what}</span>.
                               </p>
               </div>
-            </div>
-          )}
-
-          {/* ── Wizard Foot Navigation ── */}
+          </div>
+          {/* ── Single-Page Footer Action ── */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
-            {step > 0 ? (
-              <button
-                type="button"
-                onClick={() => setStep(step - 1)}
-                className="flex items-center gap-2 h-10 px-4 rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground text-xs font-medium transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                Back
-              </button>
-            ) : <div />}
-
-            {validationHint && <p className="order-last w-full text-xs text-muted-foreground sm:order-none sm:w-auto">{validationHint}</p>}
-            {step < 2 ? (
-              <button
-                type="button"
-                onClick={() => { if (stepValid[step]) setStep(step + 1) }}
-                disabled={!stepValid[step]}
-                className="flex items-center gap-2 h-10 px-4 rounded-lg bg-primary text-primary-foreground text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ml-auto"
-              >
-                Continue
-                <ChevronRight className="w-4 h-4" />
-              </button>
+            {validationHint ? (
+              <p className="text-xs text-muted-foreground">{validationHint}</p>
             ) : (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={!canSave || saving}
-                className="flex items-center justify-center gap-2 h-10 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ml-auto"
-              >
-                {saving ? <Loader2 className="w-4.5 h-4.5 animate-spin" /> : <Zap className="w-4 h-4 stroke-[2.5]" />}
-                {saving ? "Saving..." : isEditing ? "Save workflow" : "Publish workflow"}
-              </button>
+              <span className="text-xs text-muted-foreground">Ready to publish</span>
             )}
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={!canSave || saving}
+              className="flex items-center justify-center gap-2 h-10 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ml-auto"
+            >
+              {saving ? <Loader2 className="w-4.5 h-4.5 animate-spin" /> : <Zap className="w-4 h-4 stroke-[2.5]" />}
+              {saving ? "Saving..." : isEditing ? "Save workflow" : "Publish workflow"}
+            </button>
           </div>
         </div>
 
-        {/* ── RIGHT: iPhone Mockup — ALWAYS dark regardless of page theme ── */}
-        {step === 1 && replyMode !== "public_only" && (
-          <div className="hidden lg:block sticky top-6 dark">
-            <div className="text-center mb-3">
-              <span className="font-mono-ui text-[10px] uppercase tracking-[0.25em] text-neutral-400 font-bold">Interactive Preview</span>
-            </div>
-            
-            {/* iPhone Outer Frame — sized to fit the 300px right rail without overflowing */}
-            <div className="mx-auto w-[260px] xl:w-[300px] h-[500px] xl:h-[560px] rounded-[2.5rem] xl:rounded-[3rem] border-[7px] xl:border-8 border-[#1f1f1e] bg-black shadow-2xl relative flex flex-col overflow-hidden ring-1 ring-white/10">
-              
-              {/* iPhone Dynamic Island */}
-              <div className="absolute top-2.5 left-1/2 -translate-x-1/2 w-24 h-5 bg-black rounded-full z-50 flex items-center justify-center">
-                <div className="w-2.5 h-2.5 rounded-full bg-muted border border-neutral-800 ml-auto mr-3" />
-              </div>
-
-              {/* Status Bar Mockup */}
-              <div className="h-8 bg-neutral-950 flex items-end justify-between px-6 pb-1 text-[9px] text-foreground/80 font-mono-ui z-40 select-none">
-                <span>9:41</span>
-                <div className="flex items-center gap-1">
-                  <span>5G</span>
-                  <div className="w-4 h-2 border border-white/40 rounded-sm p-[1px] flex items-center"><div className="w-2 h-full bg-white rounded-2xs" /></div>
-                </div>
-              </div>
-
-              {/* True-to-life Instagram DM Header */}
-              <div className="flex items-center justify-between px-3 py-2.5 border-b border-border bg-neutral-950/80 backdrop-blur-md sticky top-0 z-40">
-                <div className="flex items-center gap-2">
-                  <ArrowLeft className="w-4 h-4 text-foreground cursor-pointer" />
-                  <div className="relative">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#8a3ab9] via-[#e95950] to-[#fccc63] p-[1.5px]">
-                      <div className="w-full h-full rounded-full bg-black flex items-center justify-center text-[10px] font-bold text-foreground font-mono">
-                        {(editRule?.name || "T").substring(0,1).toUpperCase()}
-                      </div>
-                    </div>
-                    <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-neutral-950" />
-                  </div>
-                  <div className="leading-tight">
-                    <p className="text-[11px] font-semibold text-foreground truncate max-w-[100px]">@{userId ? "test_creator" : "creator"}</p>
-                    <p className="text-[8px] text-green-500 font-medium">Active now</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3.5 text-foreground">
-                  <Phone className="w-3.5 h-3.5" />
-                  <Video className="w-3.5 h-3.5" />
-                  <Info className="w-3.5 h-3.5" />
-                </div>
-              </div>
-
-              {/* Screen Body */}
-              <div className="flex-1 bg-black px-3 py-4 space-y-4 overflow-y-auto font-sans flex flex-col justify-end">
-                {/* Incoming bubble */}
-                <div className="flex justify-start items-end gap-1.5">
-                  <div className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-[9px] text-foreground">U</div>
-                  <div className="bg-[#1f1f1e] text-foreground rounded-2xl rounded-bl-sm px-3.5 py-2 text-xs max-w-[75%] shadow-md">
-                    {incomingMsg(triggerSource, triggers)}
-                  </div>
-                </div>
-
-                {/* Typing indicator simulator */}
-                {typingIndicator && (
-                  <div className="flex justify-end pr-1 animate-pulse">
-                    <span className="text-[9px] text-muted-foreground font-mono-ui italic">typing indicator active...</span>
-                  </div>
-                )}
-
-                {/* Outgoing Reply Bubble */}
-                {hasDMContent(type, messageText, cardTitle, mediaUrl) ? (
-                  <div className="flex justify-end items-end gap-1.5 animate-in fade-in zoom-in-95 duration-200">
-                    <div className="max-w-[80%] space-y-1.5 flex flex-col items-end">
-                      {type === "text" && (
-                        <div className="bg-[#3797f0] text-foreground rounded-2xl rounded-br-sm overflow-hidden shadow-lg w-full max-w-[240px]">
-                          <div className="px-4 py-2.5 text-xs whitespace-pre-wrap break-words leading-relaxed">
-                            {messageText || "Type message content..."}
-                          </div>
-                          {linkUrl && (
-                            <div className="border-t border-white/20 py-2.5 px-3 text-center text-xs font-semibold text-white bg-black/10 hover:bg-black/20 flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none">
-                              <span>{linkTitle.trim() || "Open Link"}</span>
-                              <ExternalLink className="w-3 h-3 opacity-80" />
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {type === "card" && (
-                        <div className="bg-muted border border-border rounded-2xl overflow-hidden w-48 shadow-2xl">
-                          {cardImage && cardImage.startsWith("http") && (
-                            <img src={cardImage} alt="" className="w-full h-24 object-cover" loading="lazy" />
-                          )}
-                          <div className="p-3">
-                            <p className="text-xs font-bold text-foreground line-clamp-1">{cardTitle || "Card Title"}</p>
-                            {cardSubtitle && <p className="text-[10px] text-muted-foreground mt-1 line-clamp-2 leading-tight">{cardSubtitle}</p>}
-                          </div>
-                          {buttons.filter((b) => b.title).map((b) => (
-                            <div key={b.id} className="border-t border-border py-2 text-center text-[10px] font-bold text-[#3797f0] bg-white/[0.01] cursor-pointer hover:bg-white/[0.03] transition-colors">
-                              {b.title}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {type === "media" && (
-                        <div className="bg-muted border border-border rounded-2xl w-40 h-40 overflow-hidden flex items-center justify-center relative group shadow-xl">
-                          {mediaType === "image" && mediaUrl.startsWith("http") ? (
-                            <img src={mediaUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-                          ) : (
-                            <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
-                              <ImageIcon className="w-6 h-6" />
-                              <span className="text-[9px] uppercase font-mono-ui tracking-wider">{mediaType}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {type === "media" && messageText && (
-                        <div className="bg-[#3797f0] text-foreground rounded-2xl rounded-br-sm px-4 py-2.5 text-xs leading-relaxed shadow-lg">{messageText}</div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex justify-end animate-pulse">
-                    <div className="border border-dashed border-border bg-white/[0.01] rounded-2xl px-4 py-3 text-[10px] text-muted-foreground font-mono-ui italic text-center w-full">
-                      Configure step 2 to build payload
-                    </div>
-                  </div>
-                )}
-
-                {/* Quick Reply Pills */}
-                {type !== "card" && quickReplies.filter((q) => q.title.trim()).length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 justify-end pt-2">
-                    {quickReplies.filter((q) => q.title.trim()).map((q) => (
-                      <span key={q.id} className="border border-[#3797f0] text-[#3797f0] hover:bg-[#3797f0]/5 cursor-pointer rounded-full px-3 py-1 text-[10px] font-bold transition-all">
-                        {q.title}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* iPhone Footer Navigation Bar */}
-              <div className="h-12 bg-neutral-950 border-t border-border flex items-center justify-between px-5 text-muted-foreground">
-                <Camera className="w-4 h-4" />
-                <div className="flex-1 max-w-[150px] h-7 bg-muted border border-border rounded-full px-3 flex items-center justify-between text-[9px] text-muted-foreground">
-                  <span>Message...</span>
-                  <Smile className="w-3 h-3" />
-                </div>
-                <Mic className="w-4 h-4" />
-                <PicIcon className="w-4 h-4" />
-              </div>
-
-              {/* iPhone Bottom Bar Indicator */}
-              <div className="h-5 bg-neutral-950 flex items-center justify-center pb-1">
-                <div className="w-24 h-1 bg-white/40 rounded-full" />
-              </div>
-
-            </div>
-          </div>
-        )}
+        {/* ── RIGHT: Live iPhone Preview ── */}
+        <div className="hidden lg:block sticky top-6">
+          <RulePreviewPhone
+            tab={previewTab}
+            onTabChange={setPreviewTab}
+            triggerSource={triggerSource}
+            username={sessionUsername || "copiumbuilder"}
+            avatarUrl={profilePic}
+            postThumb={selectedPost?.thumbnail_url || selectedPost?.media_url || null}
+            caption={selectedPost?.caption}
+            sampleKeyword={triggers[0] || "tracking"}
+            replyMode={replyMode}
+            publicReplyMessage={publicReplies[0] || "just sent. check your inbox"}
+            checkFollow={checkFollow}
+            followGateMessage={followGateMessage}
+            responseType={type}
+            messageText={messageText}
+            linkUrl={linkUrl}
+            linkTitle={linkTitle}
+            cardTitle={cardTitle}
+            cardSubtitle={cardSubtitle}
+            cardImage={cardImage}
+            buttons={buttons}
+            quickReplies={quickReplies}
+            mediaUrl={mediaUrl}
+            mediaType={mediaType}
+          />
+        </div>
       </div>
     </div>
   )
