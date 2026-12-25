@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/github/stars/ayuuxh2/insta-p8?style=for-the-badge&color=facc15" alt="GitHub stars" />
+  <img src="https://img.shields.io/github/stars/notlasandu/unloop-social?style=for-the-badge&color=facc15" alt="GitHub stars" />
   <img src="https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Supabase-Postgres-3ECF8E?style=for-the-badge&logo=supabase" alt="Supabase" />
@@ -9,7 +9,7 @@
   <a href="https://t.me/instagramautomationp8"><img src="https://img.shields.io/badge/Telegram-Join-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Group" /></a>
 </p>
 
-<h1 align="center">⚡ InstaAuto</h1>
+<h1 align="center">⚡ Unloop Social</h1>
 
 <p align="center">
   <strong>Free open-source ManyChat alternative — Instagram DM automation, comment-to-DM funnels, story replies, AI auto-replies, and a live inbox.</strong>
@@ -52,9 +52,9 @@ Get your self-hosted Instagram automation platform live in under 18 minutes! Fol
 
 ---
 
-## 🚀 What is InstaAuto?
+## 🚀 What is Unloop Social?
 
-**InstaAuto** is an open-source Instagram automation platform built for creators, indie hackers, agencies, brands, and developers who want to automate Instagram workflows without paying recurring fees for closed SaaS tools.
+**Unloop Social** is an open-source Instagram automation platform built for creators, indie hackers, agencies, brands, and developers who want to automate Instagram workflows without paying recurring fees for closed SaaS tools.
 
 Use it to build:
 
@@ -74,7 +74,7 @@ If you are searching for a **free ManyChat alternative**, **open-source Instagra
 
 ## 🌐 Live Web App & Testing Access
 
-You have two ways to use InstaAuto:
+You have two ways to use Unloop Social:
 
 ### Option 1: Join the released web app as a tester
 
@@ -88,7 +88,7 @@ If you do not want to deploy anything yourself, you can request access to the ho
 
 ### Option 2: Self-host it
 
-If you are a developer or agency, self-host InstaAuto on your own Vercel + Supabase account.
+If you are a developer or agency, self-host Unloop Social on your own Vercel + Supabase account.
 
 - **Best for:** developers, agencies, privacy-focused teams, power users
 - **You control:** database, tokens, deployment, AI gateway, webhook URL
@@ -114,9 +114,9 @@ This showcase helps contributors and testers verify that the open-source Instagr
 
 ## �💡 Why not just use ManyChat?
 
-ManyChat is great, but it is closed-source and paid. InstaAuto is for people who want ownership and flexibility.
+ManyChat is great, but it is closed-source and paid. Unloop Social is for people who want ownership and flexibility.
 
-| Feature | ManyChat | InstaAuto |
+| Feature | ManyChat | Unloop Social |
 |---|---:|---:|
 | Open source | ❌ | ✅ |
 | Self-hosted | ❌ | ✅ |
@@ -129,7 +129,7 @@ ManyChat is great, but it is closed-source and paid. InstaAuto is for people who
 | Vercel deployable | ❌ | ✅ |
 | Full source code access | ❌ | ✅ |
 
-**Positioning:** InstaAuto is not a drop-in clone. It is an open-source, self-hosted automation base for builders who want to customize Instagram automation deeply.
+**Positioning:** Unloop Social is not a drop-in clone. It is an open-source, self-hosted automation base for builders who want to customize Instagram automation deeply.
 
 ---
 
@@ -263,8 +263,8 @@ scripts/                         Legacy per-feature SQL migrations
 ### 1. Clone the repo
 
 ```bash
-git clone https://github.com/ayuuxh2/insta-p8.git
-cd insta-p8
+git clone https://github.com/notlasandu/unloop-social.git
+cd unloop-social
 ```
 
 ### 2. Install dependencies
@@ -436,33 +436,33 @@ Before going live, test these flows:
 
 ### Is there a free alternative to ManyChat for Instagram?
 
-Yes — InstaAuto is a free, open-source ManyChat alternative. You self-host it on Vercel and Supabase free tiers, connect your Instagram Business or Creator account through the official Instagram API, and get DM keyword automation, comment-to-DM funnels, story-reply automation, and a live inbox without any monthly fee.
+Yes — Unloop Social is a free, open-source ManyChat alternative. You self-host it on Vercel and Supabase free tiers, connect your Instagram Business or Creator account through the official Instagram API, and get DM keyword automation, comment-to-DM funnels, story-reply automation, and a live inbox without any monthly fee.
 
 ### How do I automate Instagram DMs for free?
 
-Deploy InstaAuto (about 18 minutes with the [video guide](https://youtu.be/kIMQe__d37I)), connect your Instagram professional account, and create a keyword rule — for example, auto-reply to every DM containing "price". Replies can be text, images, quick-reply chips, or button cards.
+Deploy Unloop Social (about 18 minutes with the [video guide](https://youtu.be/kIMQe__d37I)), connect your Instagram professional account, and create a keyword rule — for example, auto-reply to every DM containing "price". Replies can be text, images, quick-reply chips, or button cards.
 
 ### How does comment-to-DM automation work?
 
-When someone comments a trigger word (like "link") on your post, Instagram sends a webhook to your deployment. InstaAuto posts a public reply ("Check your DMs!") and sends the commenter a private DM with your link or lead magnet — the same funnel ManyChat charges for.
+When someone comments a trigger word (like "link") on your post, Instagram sends a webhook to your deployment. Unloop Social posts a public reply ("Check your DMs!") and sends the commenter a private DM with your link or lead magnet — the same funnel ManyChat charges for.
 
 ### Is this allowed by Instagram?
 
-Yes — InstaAuto uses the official Instagram API with Instagram Login and its approved permissions. Every reply is triggered by a user-initiated message or comment, within Instagram's messaging window rules. It does not scrape, mass-DM, or bypass rate limits.
+Yes — Unloop Social uses the official Instagram API with Instagram Login and its approved permissions. Every reply is triggered by a user-initiated message or comment, within Instagram's messaging window rules. It does not scrape, mass-DM, or bypass rate limits.
 
 ### Do I need a server?
 
 No dedicated server — it runs on Vercel serverless functions with a Supabase Postgres database. Both have free tiers that comfortably handle a creator account.
 
-### ManyChat vs Chatfuel vs InstaAuto?
+### ManyChat vs Chatfuel vs Unloop Social?
 
-ManyChat and Chatfuel are excellent hosted products with polished UIs and paid plans. InstaAuto trades the polish for ownership: full source code, your own database, unlimited customization, and $0/month.
+ManyChat and Chatfuel are excellent hosted products with polished UIs and paid plans. Unloop Social trades the polish for ownership: full source code, your own database, unlimited customization, and $0/month.
 
 ---
 
 ## 📈 SEO Use Cases
 
-InstaAuto can be used as:
+Unloop Social can be used as:
 
 - Free ManyChat alternative
 - Open-source ManyChat alternative

@@ -6,7 +6,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 
 export const metadata: Metadata = {
-  title: "InstaAuto — Instagram Automation",
+  title: "Unloop Social — Instagram Automation",
   description: "Auto-reply to comments, DMs, and stories with keyword triggers.",
   icons: {
     icon: [
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
 const themeBootstrap = `
 (function() {
   try {
-    var stored = window.localStorage.getItem('insta-p8-theme');
+    var stored = window.localStorage.getItem('unloop-social-theme') || window.localStorage.getItem('insta-p8-theme');
     var theme = (stored === 'light' || stored === 'dark' || stored === 'system') ? stored : 'dark';
     var resolved = theme === 'system'
       ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')

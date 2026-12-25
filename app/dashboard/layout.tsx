@@ -15,13 +15,13 @@ export default function DashboardLayout({
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
 
     useEffect(() => {
-        setSidebarCollapsed(localStorage.getItem("insta-p8-sidebar") === "collapsed")
+        setSidebarCollapsed((localStorage.getItem("unloop-social-sidebar") ?? localStorage.getItem("insta-p8-sidebar")) === "collapsed")
     }, [])
 
     const toggleSidebar = () => {
         setSidebarCollapsed(value => {
             const next = !value
-            localStorage.setItem("insta-p8-sidebar", next ? "collapsed" : "expanded")
+            localStorage.setItem("unloop-social-sidebar", next ? "collapsed" : "expanded")
             return next
         })
     }
@@ -52,7 +52,7 @@ export default function DashboardLayout({
             <div className={`flex-1 flex flex-col transition-[padding] duration-200 ${sidebarCollapsed ? "md:pl-[72px]" : "md:pl-64"}`}>
                 {/* Mobile Header (Visible only on small screens) */}
                 <header className="md:hidden h-16 border-b border-border bg-background flex items-center justify-between px-4 sticky top-0 z-40">
-                    <span className="font-serif-display text-xl text-foreground">insta-p8</span>
+                    <span className="font-serif-display text-xl text-foreground">Unloop Social</span>
                     <MobileNav username={username || "User"} profilePic={profilePic} onLogout={logout} />
                 </header>
 
