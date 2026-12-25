@@ -6,8 +6,8 @@ import { Toaster } from "@/components/ui/sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 
 export const metadata: Metadata = {
-  title: "Unloop Social — Instagram Automation",
-  description: "Auto-reply to comments, DMs, and stories with keyword triggers.",
+  title: "Unloop Social — Instagram & Facebook Automation",
+  description: "Auto-reply to Instagram & Facebook comments, DMs, and stories with keyword triggers and AI.",
   icons: {
     icon: [
       {

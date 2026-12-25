@@ -3,13 +3,13 @@
   <img src="https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Supabase-Postgres-3ECF8E?style=for-the-badge&logo=supabase" alt="Supabase" />
-  <img src="https://img.shields.io/badge/Instagram-Automation-E4405F?style=for-the-badge&logo=instagram" alt="Instagram automation" />
+  <img src="https://img.shields.io/badge/Instagram%20%26%20Facebook-Automation-E4405F?style=for-the-badge&logo=meta" alt="Instagram and Facebook automation" />
 </p>
 
 <h1 align="center">⚡ Unloop Social</h1>
 
 <p align="center">
-  <strong>Self-hosted Instagram automation platform — DM keyword funnels, comment-to-DM triggers, story replies, follow-gate flows, AI auto-replies, live inbox, and MCP integration.</strong>
+  <strong>Self-hosted Instagram & Facebook automation platform — DM keyword funnels, comment-to-DM triggers, story replies, follow-gate flows, AI auto-replies, unified live inbox, and MCP integration.</strong>
 </p>
 
 <p align="center">
@@ -31,10 +31,10 @@
 - **Story Replies, Mentions & Reactions** with emoji trigger matching
 - **Instagram Ice Breakers** — configure up to 4 prompts, sync to your Messenger profile, and handle postbacks
 
-### 🤖 AI Auto-Replies & Live Inbox
+### 🤖 AI Auto-Replies & Unified Live Inbox
 - **AI Fallback Replies** when no keyword rule matches, with custom account personality and conversation history context
-- **Live Inbox** for viewing conversations, message history, and sending manual replies
-- **Analytics & Diagnostics** dashboard for monitoring automation health and webhook events
+- **Unified FB & IG Live Inbox** for viewing Instagram and Facebook Page conversations, message history, and sending manual replies
+- **Analytics & Diagnostics** dashboard for monitoring Instagram & Facebook automation health and webhook events
 - **MCP Server** (`packages/copium-builder-mcp`) for managing automations, inbox, and analytics from MCP-compatible clients
 
 ---
@@ -139,7 +139,13 @@ Open `http://localhost:3000`.
 3. In the Meta Developer Console, set your OAuth redirect URI and webhook callback URL:
    - **Redirect URI:** `https://your-domain.com/api/instagram/callback`
    - **Webhook URL:** `https://your-domain.com/api/instagram/webhook`
-4. Deploy and connect your Instagram Business or Creator account.
+4. Deploy and connect your Facebook Page & Instagram Business/Creator account.
+
+---
+
+## 📜 Project History
+
+Unloop Social started from [insta-p8](https://github.com/ayuuxh2/insta-p8) and grew with ideas and workflows from OpenReply mixed in, evolving into a unified self-hosted **Instagram & Facebook** automation platform with a two-pane rule builder, unified inbox, diagnostics, and MCP support.
 
 ---
 

@@ -91,7 +91,7 @@ export function LandingPage() {
         <section className="px-5 md:px-10 pt-16 md:pt-28 pb-16 max-w-6xl mx-auto">
           <div className="fade-up" style={{ animationDelay: "0ms" }}>
             <p className="font-mono-ui text-[11px] uppercase tracking-[0.25em] text-neutral-500 mb-6">
-              Instagram automation // self-hosted // no monthly fees
+              Instagram & Facebook automation // self-hosted // no monthly fees
             </p>
           </div>
 
@@ -207,7 +207,7 @@ export function LandingPage() {
       {/* Footer */}
       <footer className="border-t border-white/[0.08] px-5 md:px-10 py-8 flex flex-col md:flex-row items-center justify-between gap-4">
         <span className="font-mono-ui text-[11px] text-neutral-600">
-          Unloop Social — open-source Instagram automation. MIT licensed.
+          Unloop Social — open-source Instagram & Facebook automation. MIT licensed.
         </span>
         <div className="flex items-center gap-5 font-mono-ui text-[11px] text-neutral-500">
           <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">GitHub</a>
