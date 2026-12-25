@@ -6,7 +6,7 @@ export default function PrivacyPage() {
 
       <section className="space-y-4">
         <p>
-          This app (&quot;Insta P8&quot;) is owned and operated by <strong>Copium Builder</strong>. The app uses the Facebook and Instagram Graph APIs to help users manage their accounts by automating replies to messages, comments, and story interactions, as well as viewing account analytics.
+          This app (&quot;Unloop Social&quot;) is owned and operated by <strong>Copium Builder</strong>. The app uses the Facebook and Instagram Graph APIs to help users manage their accounts by automating replies to messages, comments, and story interactions, as well as viewing account analytics.
         </p>
 
         <h2 className="text-xl font-semibold mt-6">Data We Collect</h2>

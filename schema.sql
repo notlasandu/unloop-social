@@ -1,4 +1,4 @@
--- Supabase Database Schema — Insta-P8
+-- Supabase Database Schema — Unloop Social
 -- This file is the canonical source of truth for the database structure.
 -- Run it directly in the Supabase SQL editor, or let the migration runner
 -- (`lib/supabase-migrate.ts`) sync it automatically on deploy.
