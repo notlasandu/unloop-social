@@ -18,6 +18,16 @@
 
 ---
 
+## 📖 Guides & Live Testing Grounds
+
+Looking for setup guides, feature walkthroughs, or want to see **Unloop Social** running live before self-hosting?
+
+- **Instagram:** [@copiumbuilder](https://www.instagram.com/copiumbuilder/)
+- **Guides & Updates:** Follow [@copiumbuilder](https://www.instagram.com/copiumbuilder/) for tutorials, tips, and walkthroughs.
+- **Live Testing Grounds:** Interact with posts, comments, stories, or DMs on [@copiumbuilder](https://www.instagram.com/copiumbuilder/) to see comment-to-DM funnels, follow-gates, and AI auto-replies in action.
+
+---
+
 ## ✨ Features
 
 ### 💬 DM & Comment-to-DM Automation

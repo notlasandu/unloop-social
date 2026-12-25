@@ -3,7 +3,7 @@
 import type React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ChevronLeft, ChevronRight, LogOut, Zap } from "lucide-react"
+import { ChevronLeft, ChevronRight, LogOut, Sparkles, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ThemeToggle } from "@/components/theme-toggle"
 
@@ -61,6 +61,10 @@ export function Sidebar({ className, username = "creator", profilePic, onLogout,
         <Link href="/dashboard/settings" onClick={onNavigate} aria-current={pathname === "/dashboard/settings" ? "page" : undefined} aria-label={collapsed ? "Preferences" : undefined} title={collapsed ? "Preferences" : undefined} className={itemClass(pathname === "/dashboard/settings")}>
           <img src="/icons/profile.svg" alt="" className="size-4 shrink-0 dark:invert" />
           {!collapsed && <span>Preferences</span>}
+        </Link>
+        <Link href="/dashboard/about" onClick={onNavigate} aria-current={pathname === "/dashboard/about" ? "page" : undefined} aria-label={collapsed ? "About Developer" : undefined} title={collapsed ? "About Developer" : undefined} className={itemClass(pathname === "/dashboard/about")}>
+          <Sparkles className="size-4 shrink-0" />
+          {!collapsed && <span>About Developer</span>}
         </Link>
       </nav>
 
