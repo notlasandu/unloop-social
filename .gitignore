@@ -33,3 +33,6 @@ next-env.d.ts
 
 # local DB backups
 /backups/
+
+# local MCP config
+.mcp.json
