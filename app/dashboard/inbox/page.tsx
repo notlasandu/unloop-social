@@ -37,9 +37,9 @@ export default function InboxPage() {
     }
 
     return (
-        <div className="h-[calc(100vh-3rem)] m-6 rounded-xl overflow-hidden border border-border bg-card flex flex-col">
+        <div className="h-[calc(100dvh-4rem)] m-0 border-0 rounded-none overflow-hidden bg-card flex flex-col md:h-[calc(100vh-3rem)] md:m-6 md:rounded-xl md:border md:border-border">
             {/* Top Navigation Tabs */}
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-border bg-muted/40 shrink-0">
+            <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-border bg-muted/40 shrink-0 overflow-x-auto">
                 <div className="flex items-center gap-1 p-1 bg-muted rounded-xl">
                     <button
                         onClick={() => setActiveTab("dm")}

@@ -66,7 +66,7 @@ export function QuickAutomationForm({ userId, initialSource, onSuccess }: {
         <textarea required maxLength={1000} rows={3} value={answer} onChange={event => setAnswer(event.target.value)} placeholder="Our plans start at ₹499. Here’s the link…" className="mt-2 w-full resize-y rounded-sm bg-card py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       </label>
       </div>
-      <div className="flex items-center justify-between gap-4 border-t border-border px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
       <p className="text-xs text-muted-foreground">{source === "comment" ? "Any post or reel · Reply sent by DM" : source === "story" ? "Matches keywords in story replies" : "Matches keywords in incoming DMs"}</p>
       <button disabled={saving || !keyword.trim() || !answer.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
         {saving && <Loader2 className="size-4 animate-spin" />}{saving ? "Saving…" : "Save reply"}

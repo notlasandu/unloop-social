@@ -349,9 +349,9 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
       </div>
 
       {/* ── Two Column Workspace (Single-Page Controls + Live Phone Preview) ── */}
-      <div className="grid lg:grid-cols-[1fr_310px] xl:grid-cols-[1fr_330px] gap-6 xl:gap-8 items-start">
+      <div className="grid min-w-0 lg:grid-cols-[1fr_310px] xl:grid-cols-[1fr_330px] gap-6 xl:gap-8 items-start">
         {/* ── LEFT: All Sections on One Page ── */}
-        <div className="bg-card border border-border rounded-lg p-5 space-y-8 min-w-0">
+        <div className="bg-card border border-border rounded-lg p-4 sm:p-5 space-y-8 min-w-0">
           {/* ===== SECTION 1: TRIGGER ===== */}
           <div className="space-y-6">
               <StepHeader
@@ -363,7 +363,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
               {triggerSource === "story" && (
                 <div className="space-y-3">
                   <FieldLabel>Select Story Interaction Type</FieldLabel>
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {([
                       { key: "mention" as const, icon: <AtSign className="w-5 h-5" />, label: "Mentions me", desc: "Tagged in a story" },
                       { key: "reaction" as const, icon: <Heart className="w-5 h-5" />, label: "Reacts", desc: "Sends emoji reaction" },
@@ -626,7 +626,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
               {triggerSource === "comment" && (
                 <div className="space-y-2">
                   <FieldLabel>Flow direction</FieldLabel>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {([
                       { key: "both" as const, label: "Reply + DM" },
                       { key: "public_only" as const, label: "Reply only" },
@@ -659,7 +659,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                 <div className="space-y-5 pt-2">
                   <div className="space-y-2">
                     <FieldLabel>Direct Message Format</FieldLabel>
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       {([
                         { key: "text" as const, icon: <MessageCircle className="w-4.5 h-4.5" />, label: "Text Only" },
                         { key: "card" as const, icon: <Link2 className="w-4.5 h-4.5" />, label: "Card / Link" },

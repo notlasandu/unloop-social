@@ -45,7 +45,7 @@ export function CommentsView({ userId }: CommentsViewProps) {
       setHasMore(Boolean(!Array.isArray(data) && data?.hasMore))
       setNextCursor(!Array.isArray(data) ? (data?.nextCursor ?? null) : null)
 
-      if (!append && items.length > 0 && !selectedPostId) {
+      if (!append && items.length > 0 && !selectedPostId && typeof window !== "undefined" && window.innerWidth >= 768) {
         setSelectedPostId(items[0].post_id)
       }
     } catch (e) {

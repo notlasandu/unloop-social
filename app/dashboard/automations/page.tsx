@@ -84,8 +84,8 @@ export default function AutomationsPage() {
 
   const filtered = rules.filter(rule => `${rule.name} ${rule.trigger_value} ${rule.response_content?.message || ""}`.toLowerCase().includes(query.toLowerCase()))
   const button = "rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-  return <div className={`mx-auto px-5 py-8 sm:px-8 sm:py-10 ${edit || creatingNew ? "max-w-7xl" : "max-w-5xl"}`}>
-    <header className="mb-8 flex items-start justify-between gap-4">
+  return <div className={`mx-auto px-4 py-6 sm:px-8 sm:py-10 ${edit || creatingNew ? "max-w-7xl" : "max-w-5xl"}`}>
+    <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
       <div><h1 className="text-2xl font-semibold tracking-tight">Auto replies</h1><p className="mt-1.5 text-sm text-muted-foreground">A keyword comes in. Your answer goes out.</p></div>
       <div className="flex items-center gap-3">
         <button
@@ -116,7 +116,7 @@ export default function AutomationsPage() {
         {loading ? <Loader2 className="my-8 size-5 animate-spin text-muted-foreground" /> :
           <div className="divide-y divide-border border-y border-border">
             {filtered.map(rule => <div key={rule.id} className="flex flex-wrap items-center gap-3 py-4 sm:flex-nowrap">
-              <div className="min-w-0 flex-1">
+              <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                 <p className="truncate text-sm font-medium">{rule.trigger_value}</p>
                 <p className="mt-1 truncate text-sm text-muted-foreground">{rule.response_content?.message || rule.response_content?.card?.title || rule.name}</p>
                 <p className="mt-1.5 text-xs text-muted-foreground">
