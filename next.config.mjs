@@ -1,3 +1,8 @@
+import { fileURLToPath } from "url"
+import path from "path"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   typescript: {
@@ -5,6 +10,12 @@ const nextConfig = {
   },
   images: {
     unoptimized: true,
+  },
+  turbopack: {
+    root: __dirname,
+  },
+  experimental: {
+    optimizePackageImports: ["lucide-react", "recharts", "date-fns"],
   },
   // schema.sql is read at runtime by lib/supabase-migrate.ts. Without this
   // entry, the serverless bundle for the Vercel function that imports

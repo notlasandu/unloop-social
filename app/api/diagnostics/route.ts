@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
 
 export async function GET(request: NextRequest) {
   try {
@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Missing userId" }, { status: 400 })
     }
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     const [eventsRes, unlocksRes, linksRes] = await Promise.all([
       supabase
@@ -33,11 +33,14 @@ export async function GET(request: NextRequest) {
     if (unlocksRes.error) throw unlocksRes.error
     if (linksRes.error) throw linksRes.error
 
-    return NextResponse.json({
-      webhookEvents: eventsRes.data || [],
-      unlockAttempts: unlocksRes.data || [],
-      linkExecutions: linksRes.data || [],
-    })
+    return NextResponse.json(
+      {
+        webhookEvents: eventsRes.data || [],
+        unlockAttempts: unlocksRes.data || [],
+        linkExecutions: linksRes.data || [],
+      },
+      { headers: { "Cache-Control": "private, max-age=10, stale-while-revalidate=30" } },
+    )
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Failed to load diagnostics" },

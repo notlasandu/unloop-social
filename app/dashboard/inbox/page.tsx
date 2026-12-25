@@ -1,14 +1,19 @@
 "use client"
 
 import { useState } from "react"
+import dynamic from "next/dynamic"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { ConversationList } from "@/components/inbox/ConversationList"
 import { ChatWindow } from "@/components/inbox/ChatWindow"
-import { CommentsView } from "@/components/inbox/CommentsView"
 import { MessageSquare, Send } from "lucide-react"
-import { PageLoader } from "@/components/ui/unloop-loader"
+import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { cn } from "@/lib/utils"
 import type { InboxPlatform } from "@/types/db"
+
+const CommentsView = dynamic(
+    () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
+    { ssr: false, loading: () => <SectionLoader className="flex-1" /> },
+)
 
 export default function InboxPage() {
     const { userId, isLoading } = useInstagramSession()

@@ -402,7 +402,7 @@ export default function McpDocsPage() {
         {/* Tools Grid */}
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
           {filteredTools.map((tool) => (
-            <div key={tool.name} className="flex flex-col rounded-xl border border-border bg-card p-5">
+            <div key={tool.name} className="cv-auto-card flex flex-col rounded-xl border border-border bg-card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">

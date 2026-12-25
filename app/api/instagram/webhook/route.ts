@@ -1,9 +1,15 @@
 /* @ts-nocheck */
 
 import crypto from "crypto"
-import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { after, type NextRequest, NextResponse } from "next/server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { ensureSchema } from "@/lib/supabase-migrate"
+import {
+  getCachedWebhookUser,
+  setCachedWebhookUser,
+  getCachedActiveAutomations,
+  setCachedActiveAutomations,
+} from "@/lib/webhook-cache"
 import {
   sendTextDM,
   sendCardDM,
@@ -314,7 +320,7 @@ export async function POST(request: NextRequest) {
     const signature = request.headers.get("x-hub-signature-256")
     console.log(`[webhook] Signature Header: ${signature}`)
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     if (!isValidSignature(rawBody, signature)) {
       // Hash prefixes are safe to log and let us tell a wrong secret from a mutated body.
@@ -344,28 +350,29 @@ export async function POST(request: NextRequest) {
     }
     const body = JSON.parse(rawBody)
 
-    // Log slim metadata summary (full rawBody only when DEBUG_WEBHOOK_LOGGING=true)
-    try {
-      const debugFull = process.env.DEBUG_WEBHOOK_LOGGING === "true"
-      await supabase.from("webhook_events").insert({
-        event_type: "raw_incoming",
-        data: debugFull
-          ? { signature, rawBody: rawBody.slice(0, 50000), time: new Date().toISOString() }
-          : {
-              object: body.object || null,
-              entry_ids: Array.isArray(body.entry) ? body.entry.map((e: any) => e.id) : [],
-              has_messaging: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.messaging)) : false,
-              has_changes: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.changes)) : false,
-              time: new Date().toISOString(),
-            },
-      })
-    } catch (err) {
-      console.warn("[webhook] Failed to log event to webhook_events:", err)
-    }
-
     if (!body.entry) return NextResponse.json({ ok: true })
-    // Ensure schema is up-to-date on every cold start (idempotent, no-op if all tables exist)
-    ensureSchema().catch((e) => console.warn("[webhook] ensureSchema failed:", e?.message))
+
+    // Log diagnostic metadata + run idempotent schema check off the critical reply path
+    after(async () => {
+      try {
+        const debugFull = process.env.DEBUG_WEBHOOK_LOGGING === "true"
+        await supabase.from("webhook_events").insert({
+          event_type: "raw_incoming",
+          data: debugFull
+            ? { signature, rawBody: rawBody.slice(0, 50000), time: new Date().toISOString() }
+            : {
+                object: body.object || null,
+                entry_ids: Array.isArray(body.entry) ? body.entry.map((e: any) => e.id) : [],
+                has_messaging: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.messaging)) : false,
+                has_changes: Array.isArray(body.entry) ? body.entry.some((e: any) => Array.isArray(e.changes)) : false,
+                time: new Date().toISOString(),
+              },
+        })
+      } catch (err) {
+        console.warn("[webhook] Failed to log event to webhook_events:", err)
+      }
+      ensureSchema().catch((e) => console.warn("[webhook] ensureSchema failed:", e?.message))
+    })
 
     for (const entry of body.entry) {
       // Skip pure read/delivery receipts; allow is_echo through so outgoing replies are saved
@@ -378,12 +385,17 @@ export async function POST(request: NextRequest) {
 
       const webhookId = entry.id
 
-      // ---------- User resolution: direct, payload fallback, token verify ----------
-      let { data: user } = await supabase
-        .from("users")
-        .select("*")
-        .or(`business_account_id.eq.${webhookId},page_id.eq.${webhookId}`)
-        .single()
+      // ---------- User resolution: warm cache -> direct -> payload fallback -> token verify ----------
+      let user = getCachedWebhookUser(String(webhookId))
+      if (!user) {
+        const { data: directUser } = await supabase
+          .from("users")
+          .select("*")
+          .or(`business_account_id.eq.${webhookId},page_id.eq.${webhookId}`)
+          .single()
+        user = directUser
+        if (user) setCachedWebhookUser(String(webhookId), user)
+      }
 
       if (!user) {
         const candidateIds = new Set<string>()
@@ -431,13 +443,18 @@ export async function POST(request: NextRequest) {
         continue
       }
 
-      const { data: rawAutomations } = await supabase
-        .from("automations")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("is_active", true)
+      setCachedWebhookUser(String(webhookId), user)
 
-      const automations = rawAutomations || []
+      let automations = getCachedActiveAutomations(user.id)
+      if (!automations) {
+        const { data: rawAutomations } = await supabase
+          .from("automations")
+          .select("*")
+          .eq("user_id", user.id)
+          .eq("is_active", true)
+        automations = rawAutomations || []
+        setCachedActiveAutomations(user.id, automations)
+      }
 
       // ============================================================
       //  PART A: COMMENTS

@@ -251,6 +251,13 @@ CREATE INDEX IF NOT EXISTS idx_scheduler_next_run ON public.scheduler_config(nex
 CREATE INDEX IF NOT EXISTS idx_reels_posts_user_status ON public.reels_posts(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_unlock_attempts_updated ON public.unlock_attempts(updated_at);
 CREATE INDEX IF NOT EXISTS idx_dm_link_executions_recipient ON public.dm_link_executions(recipient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_users_business_account_id ON public.users(business_account_id) WHERE business_account_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_users_page_id ON public.users(page_id) WHERE page_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_automations_user_created_desc ON public.automations(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automations_user_active ON public.automations(user_id) WHERE is_active = TRUE;
+CREATE INDEX IF NOT EXISTS idx_media_cache_user_cached_desc ON public.media_cache(user_id, cached_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ice_breakers_user_created ON public.ice_breakers(user_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_dm_link_executions_user_created_desc ON public.dm_link_executions(user_id, created_at DESC);
 
 -- ==========================================
 -- Storage Bucket: reels
@@ -566,6 +573,59 @@ SELECT jsonb_build_object(
   ), '[]'::jsonb)
 )
 FROM conv_stats cs, totals t;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_dashboard_stats(p_user_id BIGINT)
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+WITH auto_counts AS (
+  SELECT
+    COUNT(*)::bigint AS total_automations,
+    COUNT(*) FILTER (WHERE is_active = TRUE)::bigint AS active_triggers
+  FROM public.automations
+  WHERE user_id = p_user_id
+),
+msg_count AS (
+  SELECT COUNT(*)::bigint AS messages_sent
+  FROM public.messages
+  WHERE user_id = p_user_id
+    AND sender_type IN ('user', 'bot')
+),
+recent AS (
+  SELECT COALESCE(jsonb_agg(row_to_json(r)), '[]'::jsonb) AS items
+  FROM (
+    SELECT
+      m.id,
+      m.content,
+      m.created_at,
+      m.sender_username,
+      m.conversation_id,
+      jsonb_build_object('recipient_username', c.recipient_username) AS recipient
+    FROM public.messages m
+    LEFT JOIN public.conversations c ON c.id = m.conversation_id
+    WHERE m.user_id = p_user_id
+      AND m.sender_type IN ('user', 'bot')
+    ORDER BY m.created_at DESC
+    LIMIT 5
+  ) r
+),
+insights AS (
+  SELECT public.get_workspace_insights(p_user_id, 7) AS payload
+)
+SELECT jsonb_build_object(
+  'metrics', jsonb_build_object(
+    'totalAutomations', ac.total_automations,
+    'activeTriggers', ac.active_triggers,
+    'audienceReached', COALESCE((i.payload->'summary'->>'totalPeopleReached')::bigint, 0),
+    'messagesSent', mc.messages_sent
+  ),
+  'pulse7d', i.payload->'summary',
+  'recentActivity', r.items
+)
+FROM auto_counts ac, msg_count mc, recent r, insights i;
 $$;
 
 -- =========================================================================

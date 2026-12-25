@@ -114,7 +114,7 @@ export function CommentPostList({
               >
                 <div className="w-12 h-12 rounded-lg bg-muted border border-border overflow-hidden shrink-0 flex items-center justify-center relative">
                   {post.mediaUrl ? (
-                    <img src={post.mediaUrl} alt="" className="w-full h-full object-cover" />
+                    <img src={post.mediaUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                   ) : (
                     <MessageSquare className="w-5 h-5 text-muted-foreground" />
                   )}

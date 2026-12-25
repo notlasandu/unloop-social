@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
 
 const ALLOWED_DAYS = new Set([7, 30, 90])
 
@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
         const rawDays = Number(request.nextUrl.searchParams.get("days"))
         const days = ALLOWED_DAYS.has(rawDays) ? rawDays : 30
 
-        const supabase = await getSupabaseServerClient()
+        const supabase = getSupabaseAdmin()
         const { data, error } = await supabase.rpc("get_workspace_insights", {
             p_user_id: Number(userId),
             p_days: days,

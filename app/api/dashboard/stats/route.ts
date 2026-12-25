@@ -1,40 +1,47 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
+
+const CACHE_HEADERS = { "Cache-Control": "private, max-age=15, stale-while-revalidate=45" }
 
 export async function GET(request: NextRequest) {
     try {
         const userId = request.nextUrl.searchParams.get("userId")
         if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
 
-        const supabase = await getSupabaseServerClient()
+        const supabase = getSupabaseAdmin()
 
-        // 1. Total Automations
+        // Fast path: consolidated single-RPC query
+        const { data: rpcData, error: rpcError } = await supabase.rpc("get_dashboard_stats", {
+            p_user_id: Number(userId),
+        })
+
+        if (!rpcError && rpcData) {
+            return NextResponse.json(rpcData, { headers: CACHE_HEADERS })
+        }
+
+        // Fallback if get_dashboard_stats RPC hasn't been applied to the database yet
         const automationsQuery = supabase
             .from("automations")
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
 
-        // 2. Active Triggers
         const activeQuery = supabase
             .from("automations")
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
             .eq("is_active", true)
 
-        // 3. Audience Reached (Total Conversations)
         const audienceQuery = supabase
             .from("conversations")
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
 
-        // 4. Messages Sent (outbound replies from user or bot)
         const sentQuery = supabase
             .from("messages")
             .select("*", { count: "exact", head: true })
             .eq("user_id", userId)
             .in("sender_type", ["user", "bot"])
 
-        // 5. Recent Activity (Last 5 outbound messages)
         const recentQuery = supabase
             .from("messages")
             .select("id, content, created_at, sender_username, conversation_id, recipient:conversations(recipient_username)")
@@ -43,7 +50,6 @@ export async function GET(request: NextRequest) {
             .order("created_at", { ascending: false })
             .limit(5)
 
-        // 6. Lightweight 7-day insights pulse (single aggregated RPC)
         const pulseQuery = supabase.rpc("get_workspace_insights", {
             p_user_id: Number(userId),
             p_days: 7,
@@ -77,9 +83,9 @@ export async function GET(request: NextRequest) {
             },
             pulse7d: pulse7d?.summary || null,
             recentActivity: recentMessages || []
-        })
+        }, { headers: CACHE_HEADERS })
     } catch (error) {
-        console.error("[v0] Dashboard Stats error:", error)
+        console.error("[v0] Stats error:", error)
         return NextResponse.json({ error: "Failed to fetch stats" }, { status: 500 })
     }
 }

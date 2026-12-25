@@ -5,6 +5,7 @@ import { SectionLoader } from "@/components/ui/unloop-loader"
 import { CommentPostList } from "./CommentPostList"
 import { CommentThreadPane } from "./CommentThreadPane"
 import { cn } from "@/lib/utils"
+import { readCache, writeCache } from "@/lib/client-cache"
 import type { PostComment, InboxPlatform } from "@/types/db"
 
 interface CommentsViewProps {
@@ -23,6 +24,17 @@ export function CommentsView({ userId }: CommentsViewProps) {
 
   const fetchComments = async (opts?: { cursor?: string | null; append?: boolean }) => {
     const append = Boolean(opts?.append)
+    const cacheKey = !append && !opts?.cursor ? `inbox_comments_${userId}_${platformFilter}` : null
+    if (cacheKey) {
+      const cached = readCache<{ items: PostComment[]; hasMore: boolean; nextCursor: string | null }>(cacheKey, 20_000)
+      if (cached.data) {
+        setComments(cached.data.items)
+        setHasMore(cached.data.hasMore)
+        setNextCursor(cached.data.nextCursor)
+        setLoading(false)
+      }
+    }
+
     if (append) setLoadingMore(true)
     try {
       const params = new URLSearchParams({
@@ -42,8 +54,11 @@ export function CommentsView({ userId }: CommentsViewProps) {
         : []
 
       setComments((prev) => (append ? [...prev, ...items] : items))
-      setHasMore(Boolean(!Array.isArray(data) && data?.hasMore))
-      setNextCursor(!Array.isArray(data) ? (data?.nextCursor ?? null) : null)
+      const nextHasMore = Boolean(!Array.isArray(data) && data?.hasMore)
+      const nextCur = !Array.isArray(data) ? (data?.nextCursor ?? null) : null
+      setHasMore(nextHasMore)
+      setNextCursor(nextCur)
+      if (cacheKey) writeCache(cacheKey, { items, hasMore: nextHasMore, nextCursor: nextCur })
 
       if (!append && items.length > 0 && !selectedPostId && typeof window !== "undefined" && window.innerWidth >= 768) {
         setSelectedPostId(items[0].post_id)

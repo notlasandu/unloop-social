@@ -1,12 +1,18 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { Activity, ArrowUpRight, BarChart3, MessageSquare, MessageCircle, Users } from "lucide-react"
-import { PageLoader } from "@/components/ui/unloop-loader"
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { useCachedQuery } from "@/lib/client-cache"
 import { cn } from "@/lib/utils"
+
+const InsightsChart = dynamic(() => import("@/components/dashboard/InsightsChart"), {
+  ssr: false,
+  loading: () => <SectionLoader className="h-80" />,
+})
 
 interface InsightsPayload {
   days: number
@@ -31,26 +37,12 @@ const RANGES = [7, 30, 90] as const
 export default function AnalyticsPage() {
   const { userId, isLoading: sessionLoading } = useInstagramSession()
   const [days, setDays] = useState<7 | 30 | 90>(30)
-  const [data, setData] = useState<InsightsPayload | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    if (!userId) return
-    let cancelled = false
-    setLoading(true)
-    fetch(`/api/analytics/insights?userId=${userId}&days=${days}`)
-      .then((res) => res.json())
-      .then((json) => {
-        if (!cancelled && json && !json.error) setData(json)
-      })
-      .catch((err) => console.error("Failed to load insights", err))
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [userId, days])
+  const { data, loading } = useCachedQuery<InsightsPayload>({
+    key: userId ? `insights_${userId}_${days}` : null,
+    url: userId ? `/api/analytics/insights?userId=${userId}&days=${days}` : null,
+    maxAgeMs: 60_000,
+    enabled: Boolean(userId),
+  })
 
   if (sessionLoading || (loading && !data)) {
     return <PageLoader />
@@ -140,52 +132,7 @@ export default function AnalyticsPage() {
         </div>
 
         {hasActivity ? (
-          <div className="h-80 w-full px-3 py-5 sm:px-5">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={daily} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="gradOutbound" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="gradInbound" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="gradComments" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.2} />
-                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                <XAxis
-                  dataKey="date"
-                  tickFormatter={(v: string) => v.slice(5)}
-                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={24}
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--card))",
-                    borderColor: "hsl(var(--border))",
-                    borderRadius: "0.75rem",
-                    fontSize: "12px",
-                  }}
-                />
-                <Area type="monotone" dataKey="outbound" name="Replies sent" stroke="#10b981" strokeWidth={2} fill="url(#gradOutbound)" />
-                <Area type="monotone" dataKey="inbound" name="Incoming DMs" stroke="#0ea5e9" strokeWidth={2} fill="url(#gradInbound)" />
-                <Area type="monotone" dataKey="comments" name="Comments" stroke="#f59e0b" strokeWidth={1.75} fill="url(#gradComments)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <InsightsChart daily={daily} />
         ) : (
           <div className="flex min-h-80 flex-col items-center justify-center px-6 text-center">
             <span className="flex size-11 items-center justify-center rounded-xl bg-secondary">

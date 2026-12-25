@@ -1,12 +1,13 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { invalidateWebhookCache } from "@/lib/webhook-cache"
 
 export async function GET(request: NextRequest) {
   try {
     const userId = request.nextUrl.searchParams.get("userId")
     if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     // STABLE FIX: Fetch rules by the Login ID (userId) directly.
     // We stop caring about the shifting Business ID here.
@@ -37,7 +38,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid trigger source" }, { status: 400 })
     }
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     // STABLE FIX: Always save to the Login ID
     const finalTriggerValue =
@@ -62,6 +63,7 @@ export async function POST(request: NextRequest) {
       .single()
 
     if (error) throw error
+    invalidateWebhookCache(userId)
     return NextResponse.json(data)
   } catch (error) {
     console.error("[v0] Automations POST error:", error)
@@ -73,9 +75,10 @@ export async function DELETE(request: NextRequest) {
   try {
     const id = request.nextUrl.searchParams.get("id")
     if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 })
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
     const { error } = await supabase.from("automations").delete().eq("id", id)
     if (error) throw error
+    invalidateWebhookCache()
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error("[v0] Automations DELETE error:", error)
@@ -96,7 +99,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: "Invalid trigger source" }, { status: 400 })
     }
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     const updateData: any = {
       name,
@@ -119,6 +122,7 @@ export async function PUT(request: NextRequest) {
       .single()
 
     if (error) throw error
+    invalidateWebhookCache(data?.user_id)
     return NextResponse.json(data)
   } catch (error) {
     console.error("[v0] Automations PUT error:", error)
@@ -131,7 +135,7 @@ export async function PATCH(request: NextRequest) {
     const { id, is_active, action } = await request.json()
     if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 })
 
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
 
     if (action === "duplicate") {
       const { data: original, error: fetchError } = await supabase
@@ -148,6 +152,7 @@ export async function PATCH(request: NextRequest) {
         .select()
         .single()
       if (error) throw error
+      invalidateWebhookCache(data?.user_id)
       return NextResponse.json(data)
     }
 
@@ -163,6 +168,7 @@ export async function PATCH(request: NextRequest) {
       .single()
 
     if (error) throw error
+    invalidateWebhookCache(data?.user_id)
     return NextResponse.json(data)
   } catch (error) {
     console.error("[v0] Automations PATCH error:", error)

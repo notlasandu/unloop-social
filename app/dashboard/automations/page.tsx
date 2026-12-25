@@ -1,15 +1,20 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import dynamic from "next/dynamic"
 import { ArrowLeft, Copy, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { QuickAutomationForm } from "@/components/dashboard/QuickAutomationForm"
 import { AssistantSettings } from "@/components/dashboard/AssistantSettings"
-import { CreateRuleForm } from "@/components/dashboard/CreateRuleForm"
-import { readCache, writeCache } from "@/lib/client-cache"
+import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import type { Automation } from "@/lib/types"
+
+const CreateRuleForm = dynamic(
+  () => import("@/components/dashboard/CreateRuleForm").then((mod) => mod.CreateRuleForm),
+  { ssr: false, loading: () => <SectionLoader className="py-12" /> },
+)
 
 export default function AutomationsPage() {
   const { userId, isLoading: sessionLoading } = useInstagramSession()
@@ -60,14 +65,26 @@ export default function AutomationsPage() {
         }),
       })
       if (!response.ok) throw new Error()
+      if (userId) invalidateCache(`dashboard_stats_${userId}`)
       await refresh()
     } catch { setError("Could not duplicate that rule. Please try again.") }
     finally { setBusy(null) }
   }
 
   async function update(rule: Automation, remove = false) {
-    if (busy) return
+    if (busy || !userId) return
+    const prevRules = rules
+    const cacheKey = `automations_${userId}`
+    const nextRules = remove
+      ? rules.filter(item => item.id !== rule.id)
+      : rules.map(item => item.id === rule.id ? { ...item, is_active: !item.is_active } : item)
+
+    // Optimistic UI update
+    setRules(nextRules)
+    writeCache(cacheKey, nextRules)
+    if (remove) setDeleting(null)
     setBusy(rule.id)
+
     try {
       const response = await fetch(remove ? `/api/automations?id=${rule.id}` : "/api/automations", {
         method: remove ? "DELETE" : "PATCH",
@@ -75,10 +92,14 @@ export default function AutomationsPage() {
         ...(remove ? {} : { body: JSON.stringify({ id: rule.id, is_active: !rule.is_active }) }),
       })
       if (!response.ok) throw new Error()
-      setRules(current => remove ? current.filter(item => item.id !== rule.id) : current.map(item => item.id === rule.id ? { ...item, is_active: !item.is_active } : item))
-      setDeleting(null)
-    } catch { setError("Could not save that change. Please try again.") }
-    finally { setBusy(null) }
+      invalidateCache(`dashboard_stats_${userId}`)
+    } catch {
+      setRules(prevRules)
+      writeCache(cacheKey, prevRules)
+      setError("Could not save that change. Please try again.")
+    } finally {
+      setBusy(null)
+    }
   }
 
   if (sessionLoading) return <PageLoader />

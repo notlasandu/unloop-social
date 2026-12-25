@@ -6,6 +6,7 @@ import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { readCache, writeCache } from "@/lib/client-cache"
 import type { Conversation, InboxPlatform } from "@/types/db"
 
 interface ConversationListProps {
@@ -27,6 +28,20 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
   const fetchConversations = async (opts?: { cursor?: string | null; append?: boolean }) => {
     if (!userId) return
     const append = Boolean(opts?.append)
+    const cacheKey = !append && !searchQuery.trim() && !opts?.cursor
+      ? `inbox_convs_${userId}_${platformFilter}`
+      : null
+
+    if (cacheKey) {
+      const cached = readCache<{ items: Conversation[]; hasMore: boolean; nextCursor: string | null }>(cacheKey, 20_000)
+      if (cached.data) {
+        setConversations(cached.data.items)
+        setHasMore(cached.data.hasMore)
+        setNextCursor(cached.data.nextCursor)
+        setLoading(false)
+      }
+    }
+
     if (append) setLoadingMore(true)
     try {
       const params = new URLSearchParams({
@@ -44,10 +59,18 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
         setConversations(append ? (prev) => [...prev, ...data] : data)
         setHasMore(false)
         setNextCursor(null)
+        if (cacheKey) writeCache(cacheKey, { items: data, hasMore: false, nextCursor: null })
       } else if (data && Array.isArray(data.items)) {
         setConversations(append ? (prev) => [...prev, ...data.items] : data.items)
         setHasMore(Boolean(data.hasMore))
         setNextCursor(data.nextCursor ?? null)
+        if (cacheKey) {
+          writeCache(cacheKey, {
+            items: data.items,
+            hasMore: Boolean(data.hasMore),
+            nextCursor: data.nextCursor ?? null,
+          })
+        }
       }
     } catch (error) {
       console.error("Failed to load conversations", error)

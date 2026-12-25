@@ -5,6 +5,7 @@ import { Save, Check } from "lucide-react"
 import { PageLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { readCache, writeCache } from "@/lib/client-cache"
 
 const fields = [
     ["business_name", "Business name", "What should customers call your business?"],
@@ -24,9 +25,20 @@ export default function SettingsPage() {
 
     useEffect(() => {
         if (!userId) return
+        const cacheKey = `business_profile_${userId}`
+        const cached = readCache<Record<string, string>>(cacheKey, 60_000)
+        if (cached.data) {
+            setKnowledge(cached.data)
+            setLoading(false)
+            if (!cached.stale) return
+        }
         fetch(`/api/business-profile?userId=${userId}`)
             .then((res) => res.json())
-            .then((data) => setKnowledge(data.knowledge ?? {}))
+            .then((data) => {
+                const next = data.knowledge ?? {}
+                setKnowledge(next)
+                writeCache(cacheKey, next)
+            })
             .finally(() => setLoading(false))
     }, [userId])
 
@@ -41,6 +53,7 @@ export default function SettingsPage() {
             body: JSON.stringify({ userId, knowledge }),
         })
         if (res.ok) {
+            writeCache(`business_profile_${userId}`, knowledge)
             setSaved(true)
             setTimeout(() => setSaved(false), 2000)
         }

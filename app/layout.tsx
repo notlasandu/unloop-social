@@ -52,9 +52,13 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        {supabaseUrl && <link rel="preconnect" href={supabaseUrl} crossOrigin="anonymous" />}
+        <link rel="dns-prefetch" href="https://scontent.cdninstagram.com" />
+        <link rel="dns-prefetch" href="https://graph.facebook.com" />
         {/* Pre-hydration theme bootstrap — prevents flash of wrong theme */}
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>

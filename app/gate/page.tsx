@@ -1,13 +1,13 @@
 "use client"
 
-import React, { useState, useEffect } from "react"
+import React, { Suspense, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Lock, KeyRound, ArrowRight, ShieldCheck } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-export default function GatePage() {
+function GateForm() {
   const [passcode, setPasscode] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -96,5 +96,13 @@ export default function GatePage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function GatePage() {
+  return (
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-background" />}>
+      <GateForm />
+    </Suspense>
   )
 }

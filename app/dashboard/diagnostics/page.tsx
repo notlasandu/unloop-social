@@ -1,9 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { Activity, ChevronDown, ChevronRight, ExternalLink, Lock, RefreshCw, Webhook } from "lucide-react"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { useCachedQuery } from "@/lib/client-cache"
 
 interface WebhookEventRow {
   id: string
@@ -38,13 +39,23 @@ function formatTime(value: string) {
   }
 }
 
+interface DiagnosticsPayload {
+  webhookEvents: WebhookEventRow[]
+  unlockAttempts: UnlockAttemptRow[]
+  linkExecutions: LinkExecutionRow[]
+}
+
 export default function DiagnosticsPage() {
   const { userId, isLoading: sessionLoading } = useInstagramSession()
-  const [events, setEvents] = useState<WebhookEventRow[]>([])
-  const [unlocks, setUnlocks] = useState<UnlockAttemptRow[]>([])
-  const [links, setLinks] = useState<LinkExecutionRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState("")
+  const { data, loading, error, refresh } = useCachedQuery<DiagnosticsPayload>({
+    key: userId ? `diagnostics_${userId}` : null,
+    url: userId ? `/api/diagnostics?userId=${userId}` : null,
+    maxAgeMs: 15_000,
+    enabled: Boolean(userId),
+  })
+  const events = data?.webhookEvents || []
+  const unlocks = data?.unlockAttempts || []
+  const links = data?.linkExecutions || []
   const [openSections, setOpenSections] = useState({
     links: true,
     unlocks: true,
@@ -52,28 +63,6 @@ export default function DiagnosticsPage() {
   })
   const toggleSection = (key: keyof typeof openSections) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }))
-
-  const refresh = useCallback(async () => {
-    if (!userId) return
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/diagnostics?userId=${userId}`)
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to load diagnostics")
-      setEvents(data.webhookEvents || [])
-      setUnlocks(data.unlockAttempts || [])
-      setLinks(data.linkExecutions || [])
-      setError("")
-    } catch (err: any) {
-      setError(err?.message || "Could not load diagnostics.")
-    } finally {
-      setLoading(false)
-    }
-  }, [userId])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
 
   if (sessionLoading) return <PageLoader />
   if (!userId) return <p className="p-8 text-sm text-muted-foreground">Connect your Instagram account to view diagnostics.</p>
@@ -88,7 +77,7 @@ export default function DiagnosticsPage() {
           </p>
         </div>
         <button
-          onClick={() => void refresh()}
+          onClick={() => void refresh(true)}
           disabled={loading}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent transition-colors disabled:opacity-50"
         >

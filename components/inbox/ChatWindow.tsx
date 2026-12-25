@@ -6,6 +6,7 @@ import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { readCache, writeCache } from "@/lib/client-cache"
 import type { Message } from "@/types/db"
 
 interface ChatWindowProps {
@@ -31,20 +32,35 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
 
     useEffect(() => {
         if (!conversationId) return
+        const cacheKey = `inbox_msgs_${conversationId}`
 
         const fetchMessages = async () => {
-            setLoading(true)
-            setHasOlder(false)
-            setOldestCursor(null)
+            const cached = readCache<{ items: Message[]; hasMore: boolean; nextCursor: string | null }>(cacheKey, 20_000)
+            if (cached.data) {
+                setMessages(cached.data.items)
+                setHasOlder(cached.data.hasMore)
+                setOldestCursor(cached.data.nextCursor)
+                setLoading(false)
+            } else {
+                setLoading(true)
+                setHasOlder(false)
+                setOldestCursor(null)
+            }
             try {
                 const res = await fetch(`/api/inbox/messages?conversationId=${conversationId}&paginated=true&limit=40`)
                 const data = await res.json()
                 if (Array.isArray(data)) {
                     setMessages(data)
+                    writeCache(cacheKey, { items: data, hasMore: false, nextCursor: null })
                 } else if (data && Array.isArray(data.items)) {
                     setMessages(data.items)
                     setHasOlder(Boolean(data.hasMore))
                     setOldestCursor(data.nextCursor ?? null)
+                    writeCache(cacheKey, {
+                        items: data.items,
+                        hasMore: Boolean(data.hasMore),
+                        nextCursor: data.nextCursor ?? null,
+                    })
                 }
             } catch (error) {
                 console.error("Failed to load messages", error)
@@ -80,13 +96,20 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
         }
     }
 
-    // Fetch automations for quick reply
+    // Fetch automations for quick reply (reuse cached automations list if available)
     useEffect(() => {
-        if (userId) {
-            fetch(`/api/automations?userId=${userId}`).then(res => res.json()).then(data => {
-                if (Array.isArray(data)) setAutomations(data)
-            })
+        if (!userId) return
+        const cached = readCache<any[]>(`automations_${userId}`, 60_000)
+        if (cached.data) {
+            setAutomations(cached.data)
+            if (!cached.stale) return
         }
+        fetch(`/api/automations?userId=${userId}`).then(res => res.json()).then(data => {
+            if (Array.isArray(data)) {
+                setAutomations(data)
+                writeCache(`automations_${userId}`, data)
+            }
+        })
     }, [userId])
 
     useEffect(() => {
@@ -96,9 +119,28 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
     }, [messages])
 
     const handleSendMessage = async (text: string = inputText) => {
-        if (!text.trim() || !recipientId || !userId) return
+        const trimmed = text.trim()
+        if (!trimmed || !recipientId || !userId || sending) return
 
+        const tempId = `temp_${Date.now()}`
+        const optimisticMsg: Message = {
+            id: tempId,
+            conversation_id: conversationId!,
+            user_id: userId,
+            sender_id: "me",
+            sender_username: "Me",
+            content: trimmed,
+            platform,
+            sender_type: 'user',
+            is_from_instagram: false,
+            created_at: new Date().toISOString()
+        }
+
+        if (text === inputText) setInputText("")
+        setMessages(prev => [...prev, optimisticMsg])
+        setIsAutomationOpen(false)
         setSending(true)
+
         try {
             const res = await fetch("/api/inbox/send", {
                 method: "POST",
@@ -106,34 +148,22 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                 body: JSON.stringify({
                     userId,
                     recipientId,
-                    message: text,
+                    message: trimmed,
                     platform,
                     conversationId,
                 })
             })
 
-            if (res.ok) {
-                setInputText("")
-                // Optimistic update
-                const newMsg: Message = {
-                    id: `temp_${Date.now()}`,
-                    conversation_id: conversationId!,
-                    user_id: userId,
-                    sender_id: "me",
-                    sender_username: "Me",
-                    content: text,
-                    platform,
-                    sender_type: 'user',
-                    is_from_instagram: false,
-                    created_at: new Date().toISOString()
-                }
-                setMessages(prev => [...prev, newMsg])
+            if (!res.ok) {
+                setMessages(prev => prev.filter(m => m.id !== tempId))
+                if (text === inputText) setInputText(trimmed)
             }
         } catch (e) {
             console.error("Send failed", e)
+            setMessages(prev => prev.filter(m => m.id !== tempId))
+            if (text === inputText) setInputText(trimmed)
         } finally {
             setSending(false)
-            setIsAutomationOpen(false)
         }
     }
 

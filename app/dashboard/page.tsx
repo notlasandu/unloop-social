@@ -1,10 +1,10 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import Link from "next/link"
 import { ArrowRight, Bot, CheckCircle2, MessageSquare, Plus, Users, Workflow } from "lucide-react"
 import { PageLoader } from "@/components/ui/unloop-loader"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { useCachedQuery } from "@/lib/client-cache"
 
 interface DashboardStats {
   metrics: { totalAutomations: number; activeTriggers: number; audienceReached: number; messagesSent: number }
@@ -20,19 +20,14 @@ interface DashboardStats {
 
 export default function DashboardPage() {
   const { username, userId, isLoading: sessionLoading } = useInstagramSession()
-  const [stats, setStats] = useState<DashboardStats | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { data: stats, loading } = useCachedQuery<DashboardStats>({
+    key: userId ? `dashboard_stats_${userId}` : null,
+    url: userId ? `/api/dashboard/stats?userId=${userId}` : null,
+    maxAgeMs: 20_000,
+    enabled: Boolean(userId),
+  })
 
-  useEffect(() => {
-    if (!userId) return
-    fetch(`/api/dashboard/stats?userId=${userId}`)
-      .then(response => response.json())
-      .then(data => { if (data && !data.error) setStats(data) })
-      .catch(error => console.error("Failed to load dashboard stats", error))
-      .finally(() => setLoading(false))
-  }, [userId])
-
-  if (sessionLoading || loading) return <PageLoader />
+  if (sessionLoading || (loading && !stats)) return <PageLoader />
 
   const metrics = stats?.metrics
   return (

@@ -9,6 +9,7 @@ import { Plus, Trash2, Save, RefreshCw } from "lucide-react"
 import { PageLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "sonner"
+import { readCache, writeCache } from "@/lib/client-cache"
 
 type IceBreakerRow = { id?: string; question: string; response: string }
 
@@ -20,10 +21,20 @@ export function IceBreakersManager() {
 
     useEffect(() => {
         if (!userId) return
+        const cacheKey = `ice_breakers_${userId}`
+        const cached = readCache<IceBreakerRow[]>(cacheKey, 60_000)
+        if (cached.data) {
+            setBreakers(cached.data)
+            setFetching(false)
+            if (!cached.stale) return
+        }
         fetch(`/api/ice-breakers?userId=${userId}`)
             .then(res => res.json())
             .then(data => {
-                if (Array.isArray(data)) setBreakers(data)
+                if (Array.isArray(data)) {
+                    setBreakers(data)
+                    writeCache(cacheKey, data)
+                }
                 setFetching(false)
             })
             .catch(err => {
@@ -68,6 +79,7 @@ export function IceBreakersManager() {
             })
             const data = await res.json()
             if (data.success) {
+                writeCache(`ice_breakers_${userId}`, breakers)
                 toast.success("Ice Breakers saved & synced usually!")
             } else {
                 toast.error("Failed to save")

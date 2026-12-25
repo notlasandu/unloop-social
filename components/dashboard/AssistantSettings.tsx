@@ -1,6 +1,7 @@
 "use client"
 import { useEffect, useState } from "react"
 import { Brain } from "lucide-react"
+import { readCache, writeCache } from "@/lib/client-cache"
 export function AssistantSettings({ userId }: { userId: string }) {
     const [aiEnabled, setAiEnabled] = useState(false)
     const [aiLoading, setAiLoading] = useState(true)
@@ -17,6 +18,17 @@ export function AssistantSettings({ userId }: { userId: string }) {
 
     useEffect(() => {
         if (!userId) return
+        const cacheKey = `ai_settings_${userId}`
+        const cached = readCache<any>(cacheKey, 60_000)
+        if (cached.data) {
+            setAiEnabled(cached.data.enabled ?? false)
+            setAiContext(cached.data.ai_context ?? "")
+            setHasApiKey(cached.data.has_api_key ?? false)
+            setAiBaseUrl(cached.data.ai_base_url ?? "")
+            setAiModel(cached.data.ai_model ?? "")
+            setAiLoading(false)
+            if (!cached.stale) return
+        }
         fetch(`/api/groq/auto-reply?userId=${userId}`)
             .then(res => res.json())
             .then(data => {
@@ -25,6 +37,7 @@ export function AssistantSettings({ userId }: { userId: string }) {
                 setHasApiKey(data.has_api_key ?? false)
                 setAiBaseUrl(data.ai_base_url ?? "")
                 setAiModel(data.ai_model ?? "")
+                writeCache(cacheKey, data)
             })
             .catch(() => {})
             .finally(() => setAiLoading(false))
