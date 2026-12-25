@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import type { Automation } from "@/lib/types"
 
 type Source = Automation["trigger_source"]
@@ -69,7 +69,7 @@ export function QuickAutomationForm({ userId, initialSource, onSuccess }: {
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
       <p className="text-xs text-muted-foreground">{source === "comment" ? "Any post or reel · Reply sent by DM" : source === "story" ? "Matches keywords in story replies" : "Matches keywords in incoming DMs"}</p>
       <button disabled={saving || !keyword.trim() || !answer.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
-        {saving && <Loader2 className="size-4 animate-spin" />}{saving ? "Saving…" : "Save reply"}
+        {saving && <Spinner size="sm" />}{saving ? "Saving…" : "Save reply"}
       </button>
       </div>
       {error && <p role="alert" className="px-4 pb-3 text-sm text-destructive">{error}</p>}

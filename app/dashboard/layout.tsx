@@ -4,7 +4,8 @@ import { useEffect, useState } from "react"
 import { Sidebar } from "@/components/layout/sidebar"
 import { MobileNav } from "@/components/layout/mobile-nav"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
-import { Loader2, Zap } from "lucide-react"
+import { Zap } from "lucide-react"
+import { PageLoader } from "@/components/ui/unloop-loader"
 
 export default function DashboardLayout({
     children,
@@ -27,11 +28,7 @@ export default function DashboardLayout({
     }
 
     if (isLoading) {
-        return (
-            <div className="flex h-screen items-center justify-center bg-background text-foreground">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-            </div>
-        )
+        return <PageLoader className="min-h-screen" />
     }
 
     return (

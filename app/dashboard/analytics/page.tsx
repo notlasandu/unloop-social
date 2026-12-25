@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Activity, ArrowUpRight, BarChart3, Loader2, MessageSquare, MessageCircle, Users } from "lucide-react"
+import { Activity, ArrowUpRight, BarChart3, MessageSquare, MessageCircle, Users } from "lucide-react"
+import { PageLoader } from "@/components/ui/unloop-loader"
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { cn } from "@/lib/utils"
@@ -52,11 +53,7 @@ export default function AnalyticsPage() {
   }, [userId, days])
 
   if (sessionLoading || (loading && !data)) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    )
+    return <PageLoader />
   }
 
   const summary = data?.summary

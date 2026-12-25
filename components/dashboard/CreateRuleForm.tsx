@@ -4,10 +4,12 @@ import { useState, useEffect, useMemo } from "react"
 import {
   Plus, Trash2, Film, Check, MessageCircle, Send, AtSign, Heart,
   MessageSquare, Image as ImageIcon, Timer, Eye, Megaphone, Lock,
-  Link2, ExternalLink, Zap, ChevronDown, ChevronRight, ChevronLeft, X, Loader2,
+  Link2, ExternalLink, Zap, ChevronDown, ChevronRight, ChevronLeft, X,
   ArrowLeft, Phone, Video, Info, Sparkles, Smile, Camera, Mic, Image as PicIcon,
   Globe
 } from "lucide-react"
+import { SectionLoader } from "@/components/ui/unloop-loader"
+import { Spinner } from "@/components/ui/spinner"
 import { TagInput } from "@/components/ui/tag-input"
 import { RulePreviewPhone, type PreviewTab } from "@/components/dashboard/RulePreviewPhone"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
@@ -343,7 +345,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
           disabled={!canSave || saving}
           className="inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-3.5 h-3.5 stroke-[2.5]" />}
+          {saving ? <Spinner size="sm" /> : <Zap className="w-3.5 h-3.5 stroke-[2.5]" />}
           {saving ? "Saving..." : isEditing ? "Save workflow" : "Publish workflow"}
         </button>
       </div>
@@ -492,7 +494,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
 
                       {loadingReels ? (
                         <div className="p-8 flex flex-col items-center justify-center gap-3 border border-border rounded-2xl bg-white/[0.01]">
-                          <Loader2 className="w-6 h-6 animate-spin text-accent-yellow-foreground" />
+                          <SectionLoader className="py-2" label="Fetching Instagram feed" />
                           <span className="text-xs text-muted-foreground font-mono-ui">Fetching Instagram feed...</span>
                         </div>
                       ) : reels.length === 0 ? (
@@ -971,7 +973,7 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
               disabled={!canSave || saving}
               className="flex items-center justify-center gap-2 h-10 px-5 rounded-lg bg-primary text-primary-foreground text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ml-auto"
             >
-              {saving ? <Loader2 className="w-4.5 h-4.5 animate-spin" /> : <Zap className="w-4 h-4 stroke-[2.5]" />}
+              {saving ? <Spinner size="sm" /> : <Zap className="w-4 h-4 stroke-[2.5]" />}
               {saving ? "Saving..." : isEditing ? "Save workflow" : "Publish workflow"}
             </button>
           </div>

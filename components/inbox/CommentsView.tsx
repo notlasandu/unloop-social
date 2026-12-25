@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Loader2 } from "lucide-react"
+import { SectionLoader } from "@/components/ui/unloop-loader"
 import { CommentPostList } from "./CommentPostList"
 import { CommentThreadPane } from "./CommentThreadPane"
 import { cn } from "@/lib/utils"
@@ -88,11 +88,7 @@ export function CommentsView({ userId }: CommentsViewProps) {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full w-full">
-        <Loader2 className="w-6 h-6 text-muted-foreground animate-spin" />
-      </div>
-    )
+    return <SectionLoader className="h-full py-0" />
   }
 
   return (

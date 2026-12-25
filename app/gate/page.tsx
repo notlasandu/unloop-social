@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Lock, KeyRound, Loader2, ArrowRight, ShieldCheck } from "lucide-react"
+import { Lock, KeyRound, ArrowRight, ShieldCheck } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
@@ -80,7 +81,7 @@ export default function GatePage() {
 
           <Button type="submit" disabled={loading || !passcode.trim()} className="w-full gap-2">
             {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Spinner size="sm" />
             ) : (
               <>
                 Unlock Dashboard <ArrowRight className="h-4 w-4" />

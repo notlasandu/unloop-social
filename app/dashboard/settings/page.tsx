@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Save, Loader2, Check } from "lucide-react"
+import { Save, Check } from "lucide-react"
+import { PageLoader } from "@/components/ui/unloop-loader"
+import { Spinner } from "@/components/ui/spinner"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 
 const fields = [
@@ -45,7 +47,7 @@ export default function SettingsPage() {
         setSaving(false)
     }
 
-    if (sessionLoading || loading) return <div className="flex min-h-[50vh] items-center justify-center"><Loader2 className="animate-spin text-muted-foreground" /></div>
+    if (sessionLoading || loading) return <PageLoader />
 
     return (
         <div className="mx-auto max-w-4xl px-5 py-7 sm:px-8 lg:px-10">
@@ -122,7 +124,7 @@ export default function SettingsPage() {
                 </label>
             </div>
             <button onClick={save} disabled={saving} className="mt-6 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                {saving ? <Spinner size="sm" /> : saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
                 {saved ? "Saved" : "Save preferences"}
             </button>
         </div>

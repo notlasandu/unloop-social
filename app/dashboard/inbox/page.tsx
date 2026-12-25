@@ -5,7 +5,8 @@ import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { ConversationList } from "@/components/inbox/ConversationList"
 import { ChatWindow } from "@/components/inbox/ChatWindow"
 import { CommentsView } from "@/components/inbox/CommentsView"
-import { Loader2, MessageSquare, Send } from "lucide-react"
+import { MessageSquare, Send } from "lucide-react"
+import { PageLoader } from "@/components/ui/unloop-loader"
 import { cn } from "@/lib/utils"
 import type { InboxPlatform } from "@/types/db"
 
@@ -25,11 +26,7 @@ export default function InboxPage() {
     }
 
     if (isLoading) {
-        return (
-            <div className="flex items-center justify-center min-h-[50vh]">
-                <Loader2 className="w-8 h-8 text-muted-foreground animate-spin" />
-            </div>
-        )
+        return <PageLoader />
     }
 
     if (!userId) {

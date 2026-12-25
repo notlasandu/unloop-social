@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ArrowRight, Bot, CheckCircle2, Loader2, MessageSquare, Plus, Users, Workflow } from "lucide-react"
+import { ArrowRight, Bot, CheckCircle2, MessageSquare, Plus, Users, Workflow } from "lucide-react"
+import { PageLoader } from "@/components/ui/unloop-loader"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 
 interface DashboardStats {
@@ -31,7 +32,7 @@ export default function DashboardPage() {
       .finally(() => setLoading(false))
   }, [userId])
 
-  if (sessionLoading || loading) return <div className="flex min-h-[60vh] items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
+  if (sessionLoading || loading) return <PageLoader />
 
   const metrics = stats?.metrics
   return (

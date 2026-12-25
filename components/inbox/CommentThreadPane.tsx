@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { Send, Loader2, ExternalLink, CornerDownRight, MessageSquare, ChevronLeft } from "lucide-react"
+import { Send, ExternalLink, CornerDownRight, MessageSquare, ChevronLeft } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { PostComment } from "@/types/db"
@@ -137,7 +138,7 @@ export function CommentThreadPane({
                   autoFocus
                 />
                 <Button size="icon" onClick={() => handleSendReply(comment.id, comment.platform)} disabled={isSubmitting || !replyText.trim()} className="h-7 w-7 rounded-lg">
-                  {isSubmitting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                  {isSubmitting ? <Spinner size="xs" /> : <Send className="w-3 h-3" />}
                 </Button>
               </div>
             )}

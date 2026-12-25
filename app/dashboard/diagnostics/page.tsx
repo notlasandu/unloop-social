@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Activity, ChevronDown, ChevronRight, ExternalLink, Loader2, Lock, RefreshCw, Webhook } from "lucide-react"
+import { Activity, ChevronDown, ChevronRight, ExternalLink, Lock, RefreshCw, Webhook } from "lucide-react"
+import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 
 interface WebhookEventRow {
@@ -74,7 +75,7 @@ export default function DiagnosticsPage() {
     void refresh()
   }, [refresh])
 
-  if (sessionLoading) return <div className="p-8"><Loader2 className="size-5 animate-spin" /></div>
+  if (sessionLoading) return <PageLoader />
   if (!userId) return <p className="p-8 text-sm text-muted-foreground">Connect your Instagram account to view diagnostics.</p>
 
   return (
@@ -143,7 +144,7 @@ export default function DiagnosticsPage() {
         {openSections.links && (
           <div className="border-t border-border">
             {loading && links.length === 0 ? (
-              <div className="p-6"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+              <SectionLoader className="py-8" />
             ) : links.length === 0 ? (
               <p className="p-6 text-xs text-muted-foreground">No link executions recorded yet.</p>
             ) : (
@@ -185,7 +186,7 @@ export default function DiagnosticsPage() {
         {openSections.unlocks && (
           <div className="border-t border-border">
             {loading && unlocks.length === 0 ? (
-              <div className="p-6"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+              <SectionLoader className="py-8" />
             ) : unlocks.length === 0 ? (
               <p className="p-6 text-xs text-muted-foreground">No follow-gate attempts recorded yet.</p>
             ) : (
@@ -224,7 +225,7 @@ export default function DiagnosticsPage() {
         {openSections.events && (
           <div className="border-t border-border">
             {loading && events.length === 0 ? (
-              <div className="p-6"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+              <SectionLoader className="py-8" />
             ) : events.length === 0 ? (
               <p className="p-6 text-xs text-muted-foreground">No webhook events recorded yet.</p>
             ) : (

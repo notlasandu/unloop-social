@@ -1,13 +1,22 @@
-import { Loader2Icon } from 'lucide-react'
+import { Loader2Icon } from "lucide-react"
+import { cn } from "@/lib/utils"
 
-import { cn } from '@/lib/utils'
+const SIZE_CLASSES = {
+  xs: "size-3",
+  sm: "size-4",
+  md: "size-5",
+} as const
 
-function Spinner({ className, ...props }: React.ComponentProps<'svg'>) {
+interface SpinnerProps extends React.ComponentProps<"svg"> {
+  size?: keyof typeof SIZE_CLASSES
+}
+
+function Spinner({ className, size = "sm", ...props }: SpinnerProps) {
   return (
     <Loader2Icon
       role="status"
       aria-label="Loading"
-      className={cn('size-4 animate-spin', className)}
+      className={cn(SIZE_CLASSES[size], "animate-spin motion-reduce:animate-none", className)}
       {...props}
     />
   )

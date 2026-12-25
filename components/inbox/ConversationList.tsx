@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useState, useMemo } from "react"
-import { Search, Loader2, UserCircle, RefreshCw } from "lucide-react"
+import { Search, UserCircle, RefreshCw } from "lucide-react"
+import { SectionLoader } from "@/components/ui/unloop-loader"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { Conversation, InboxPlatform } from "@/types/db"
@@ -87,11 +89,7 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
   }, [conversations, platformFilter, searchQuery])
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-6 h-6 text-muted-foreground animate-spin" />
-      </div>
-    )
+    return <SectionLoader className="h-full py-0" />
   }
 
   return (
@@ -185,7 +183,7 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
               disabled={loadingMore}
               className="text-xs text-muted-foreground w-full"
             >
-              {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+              {loadingMore ? <Spinner size="sm" className="mr-1.5" /> : null}
               Load more conversations
             </Button>
           </div>

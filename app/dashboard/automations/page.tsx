@@ -1,7 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { ArrowLeft, Copy, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { ArrowLeft, Copy, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
+import { Spinner } from "@/components/ui/spinner"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { QuickAutomationForm } from "@/components/dashboard/QuickAutomationForm"
 import { AssistantSettings } from "@/components/dashboard/AssistantSettings"
@@ -79,7 +81,7 @@ export default function AutomationsPage() {
     finally { setBusy(null) }
   }
 
-  if (sessionLoading) return <div className="p-8"><Loader2 className="size-5 animate-spin" /></div>
+  if (sessionLoading) return <PageLoader />
   if (!userId) return <p className="p-8 text-sm text-muted-foreground">Connect your Instagram account to create automations.</p>
 
   const filtered = rules.filter(rule => `${rule.name} ${rule.trigger_value} ${rule.response_content?.message || ""}`.toLowerCase().includes(query.toLowerCase()))
@@ -113,7 +115,7 @@ export default function AutomationsPage() {
           {rules.length > 0 && <label className="flex items-center gap-2 text-muted-foreground"><Search className="size-3.5" /><input aria-label="Search replies" placeholder="Find a keyword..." value={query} onChange={event => setQuery(event.target.value)} className="w-40 bg-background py-1 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>}
         </div>
         {error && <div role="alert" className="mb-3 flex items-center justify-between text-sm"><span>{error}</span><button onClick={() => void refresh()} className="underline">Retry</button></div>}
-        {loading ? <Loader2 className="my-8 size-5 animate-spin text-muted-foreground" /> :
+        {loading ? <SectionLoader className="py-10" /> :
           <div className="divide-y divide-border border-y border-border">
             {filtered.map(rule => <div key={rule.id} className="flex flex-wrap items-center gap-3 py-4 sm:flex-nowrap">
               <div className="w-full min-w-0 sm:w-auto sm:flex-1">
@@ -132,7 +134,7 @@ export default function AutomationsPage() {
               </div>
               {deleting === rule.id ? <div className="flex items-center gap-2 text-xs"><span>Delete this reply?</span><button disabled={!!busy} onClick={() => void update(rule, true)} className="rounded-md bg-primary px-3 py-2 text-primary-foreground">Delete</button><button onClick={() => setDeleting(null)} className={button}>Cancel</button></div> :
                 <div className="flex items-center gap-1">
-                  <button disabled={!!busy} onClick={() => void update(rule)} aria-label={`${rule.is_active ? "Pause" : "Activate"} ${rule.name}`} aria-pressed={rule.is_active} className="mr-2 flex min-w-16 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs">{busy === rule.id ? <Loader2 className="size-3 animate-spin" /> : <span className={`size-1.5 rounded-full ${rule.is_active ? "bg-foreground" : "bg-muted-foreground"}`} />}{rule.is_active ? "On" : "Paused"}</button>
+                  <button disabled={!!busy} onClick={() => void update(rule)} aria-label={`${rule.is_active ? "Pause" : "Activate"} ${rule.name}`} aria-pressed={rule.is_active} className="mr-2 flex min-w-16 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs">{busy === rule.id ? <Spinner size="xs" /> : <span className={`size-1.5 rounded-full ${rule.is_active ? "bg-foreground" : "bg-muted-foreground"}`} />}{rule.is_active ? "On" : "Paused"}</button>
                   <button onClick={() => setEdit(rule)} aria-label={`Edit ${rule.name}`} title="Edit" className={button}><Pencil className="size-3.5" /></button>
                   <button disabled={!!busy} onClick={() => void duplicate(rule)} aria-label={`Duplicate ${rule.name}`} title="Duplicate" className={button}><Copy className="size-3.5" /></button>
                   <button onClick={() => setDeleting(rule.id)} aria-label={`Delete ${rule.name}`} title="Delete" className={button}><Trash2 className="size-3.5" /></button>

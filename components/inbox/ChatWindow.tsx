@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { Send, Loader2, MoreVertical, Phone, Video, Zap, ChevronLeft } from "lucide-react"
+import { Send, MoreVertical, Phone, Video, Zap, ChevronLeft } from "lucide-react"
+import { SectionLoader } from "@/components/ui/unloop-loader"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { Message } from "@/types/db"
@@ -198,15 +200,13 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                             disabled={loadingOlder}
                             className="text-xs text-muted-foreground"
                         >
-                            {loadingOlder ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+                            {loadingOlder ? <Spinner size="sm" className="mr-1.5" /> : null}
                             Load older messages
                         </Button>
                     </div>
                 )}
                 {loading ? (
-                    <div className="flex justify-center py-10">
-                        <Loader2 className="w-8 h-8 text-muted-foreground animate-spin" />
-                    </div>
+                    <SectionLoader className="py-10" />
                 ) : (
                     messages.map((msg) => {
                         const isMe = msg.sender_type
@@ -298,7 +298,7 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                         aria-label="Send message"
                         className="h-9 w-9 bg-primary text-primary-foreground hover:opacity-90 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                     >
-                        {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        {sending ? <Spinner size="sm" /> : <Send className="w-4 h-4" />}
                     </Button>
                 </div>
             </div>
