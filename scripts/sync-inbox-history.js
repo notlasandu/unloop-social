@@ -1,11 +1,11 @@
 const { createClient } = require("@supabase/supabase-js");
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://your-project.supabase.co";
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "REDACTED_SUPABASE_KEY";
-const META_ACCESS_TOKEN = process.env.META_ACCESS_TOKEN || "REDACTED_META_TOKEN";
-const PAGE_ID = process.env.PAGE_ID || "1353894244476166";
-const IG_ACCOUNT_ID = process.env.IG_ACCOUNT_ID || "17841423877461958";
-const USER_ID = 1618667293386976;
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const META_ACCESS_TOKEN = process.env.META_ACCESS_TOKEN;
+const PAGE_ID = process.env.PAGE_ID;
+const IG_ACCOUNT_ID = process.env.IG_ACCOUNT_ID;
+const USER_ID = Number(process.env.USER_ID || 0);
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
