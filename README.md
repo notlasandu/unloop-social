@@ -4,263 +4,80 @@
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Supabase-Postgres-3ECF8E?style=for-the-badge&logo=supabase" alt="Supabase" />
   <img src="https://img.shields.io/badge/Instagram-Automation-E4405F?style=for-the-badge&logo=instagram" alt="Instagram automation" />
-  <a href="https://www.producthunt.com/products/instaauto?launch=instaauto"><img src="https://img.shields.io/badge/Featured%20on-Product%20Hunt-DA552F?style=for-the-badge&logo=producthunt&logoColor=white" alt="Product Hunt" /></a>
-  <a href="https://discord.gg/7J9E7bNvX"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://t.me/instagramautomationp8"><img src="https://img.shields.io/badge/Telegram-Join-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Group" /></a>
 </p>
 
 <h1 align="center">⚡ Unloop Social</h1>
 
 <p align="center">
-  <strong>Free open-source ManyChat alternative — Instagram DM automation, comment-to-DM funnels, story replies, AI auto-replies, and a live inbox.</strong>
+  <strong>Self-hosted Instagram automation platform — DM keyword funnels, comment-to-DM triggers, story replies, follow-gate flows, AI auto-replies, live inbox, and MCP integration.</strong>
 </p>
 
 <p align="center">
-  A self-hosted, AI-ready, developer-friendly alternative to paid Instagram automation tools like ManyChat, Chatfuel, and SendPulse.
-  <br />
   No monthly SaaS fees. No vendor lock-in. Your data stays in your Supabase.
 </p>
-
-<p align="center">
-  <a href="#-step-by-step-video-setup-guide"><strong>🎬 Video Guide</strong></a> ·
-  <a href="#-live-web-app--testing-access"><strong>Join Web Testers</strong></a> ·
-  <a href="#-quick-start-self-host"><strong>Self Host</strong></a> ·
-  <a href="#-features"><strong>Features</strong></a> ·
-  <a href="#-environment-variables"><strong>Env Setup</strong></a> ·
-  <a href="#-deploy-to-vercel"><strong>Deploy</strong></a> ·
-  <a href="#-faq"><strong>FAQ</strong></a> ·
-  <a href="https://www.producthunt.com/products/instaauto?launch=instaauto"><strong>Product Hunt</strong></a> ·
-  <a href="https://discord.gg/7J9E7bNvX"><strong>Discord</strong></a> ·
-  <a href="https://t.me/instagramautomationp8"><strong>Telegram</strong></a>
-</p>
-
----
-
-## 🎬 Step-by-Step Video Setup Guide
-
-Get your self-hosted Instagram automation platform live in under 18 minutes! Follow this step-by-step video tutorial to fork, configure, and deploy the application.
-
-<p align="center">
-  <a href="https://youtu.be/kIMQe__d37I" target="_blank">
-    <img src="https://img.youtube.com/vi/kIMQe__d37I/0.jpg" alt="InstaAuto Setup Tutorial Video" width="600" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);" />
-  </a>
-</p>
-
-<p align="center">
-  👉 <strong><a href="https://youtu.be/kIMQe__d37I" target="_blank">Click here to watch the full step-by-step tutorial on YouTube</a></strong>
-</p>
-
----
-
-## 🚀 What is Unloop Social?
-
-**Unloop Social** is an open-source Instagram automation platform built for creators, indie hackers, agencies, brands, and developers who want to automate Instagram workflows without paying recurring fees for closed SaaS tools.
-
-Use it to build:
-
-- **Instagram DM automation**
-- **Instagram comment auto-replies**
-- **Instagram story automation**
-- **AI Instagram auto-replies**
-- **Keyword-triggered message funnels**
-- **Live Instagram inbox dashboard**
-- **Instagram Ice Breakers**
-- **Self-hosted ManyChat alternative**
-- **Open-source Instagram chatbot**
-
-If you are searching for a **free ManyChat alternative**, **open-source Instagram DM bot**, **self-hosted Instagram automation tool**, **Instagram AI chatbot**, or **Instagram comment-to-DM automation**, this project is built for that exact use case.
-
----
-
-## 🌐 Live Web App & Testing Access
-
-You have two ways to use Unloop Social:
-
-### Option 1: Join the released web app as a tester
-
-If you do not want to deploy anything yourself, you can request access to the hosted web app and join as a tester.
-
-- **Best for:** creators, small businesses, marketers, beta testers
-- **What you need:** an Instagram Business or Creator account
-- **How it works:** request access, connect Instagram, create automations, test DMs/comments/stories
-
-> The hosted app may require manual approval because Instagram platform permissions and tester roles are controlled through Meta.
-
-### Option 2: Self-host it
-
-If you are a developer or agency, self-host Unloop Social on your own Vercel + Supabase account.
-
-- **Best for:** developers, agencies, privacy-focused teams, power users
-- **You control:** database, tokens, deployment, AI gateway, webhook URL
-- **Cost:** can run on free tiers for small usage
-
----
-
-## � Live Showcase
-
-Try a real Instagram automation demo before self-hosting.
-
-- **Instagram profile:** [@ayuuxh2](https://www.instagram.com/ayuuxh2/)
-- **DM keyword demo:** send `hello` in DMs → bot replies with a welcome message
-- **Comment-to-DM demo:** comment `link` on the demo post → bot public-replies and DMs you the link
-- **Comment-to-DM demo post:** [instagram.com/p/DWb3vuZDxm6](https://www.instagram.com/p/DWb3vuZDxm6/)
-- **Story reply demo:** reply `info` to an active story → bot DMs you back
-
-This showcase helps contributors and testers verify that the open-source Instagram DM automation, comment-to-DM funnels, and story-reply workflow are working in production.
-
-> Please use the demo responsibly. Do not spam the showcase profile or post.
-
----
-
-## �💡 Why not just use ManyChat?
-
-ManyChat is great, but it is closed-source and paid. Unloop Social is for people who want ownership and flexibility.
-
-| Feature | ManyChat | Unloop Social |
-|---|---:|---:|
-| Open source | ❌ | ✅ |
-| Self-hosted | ❌ | ✅ |
-| Monthly SaaS fee | ✅ | ❌ |
-| Own your database | ❌ | ✅ |
-| Custom API routes | Limited | ✅ |
-| AI-native replies | Paid/add-on style | ✅ |
-| Developer extensibility | Limited | ✅ |
-| Supabase/Postgres backend | ❌ | ✅ |
-| Vercel deployable | ❌ | ✅ |
-| Full source code access | ❌ | ✅ |
-
-**Positioning:** Unloop Social is not a drop-in clone. It is an open-source, self-hosted automation base for builders who want to customize Instagram automation deeply.
 
 ---
 
 ## ✨ Features
 
-### 💬 Instagram DM Automation
+### 💬 DM & Comment-to-DM Automation
+- **Two-Pane Rule Builder** with live mobile preview, `{keyword}` placeholders, and rule duplication
+- **DM Keyword Triggers** with multi-keyword matching, rich response cards, quick-reply chips, and button payloads
+- **Comment-to-DM Funnels** for specific posts or global keywords, with public comment replies and reply-all mode
+- **Follow-Gate Flows** with 1-step postback verification and 3-attempt cap tracking (`unlock_attempts`)
+- **Comment Reconciliation** cron job to catch missed webhook events
 
-- Keyword-based DM auto-replies
-- Multi-keyword matching
-- Postback/button payload handling
-- Auto-save incoming DMs to inbox
-- Auto-save outgoing bot replies
-- Live conversation dashboard
-- Manual reply from inbox
-- Rich response cards with buttons
-- Follow-gated locked content flows
+### 📖 Story & Ice Breaker Automation
+- **Story Replies, Mentions & Reactions** with emoji trigger matching
+- **Instagram Ice Breakers** — configure up to 4 prompts, sync to your Messenger profile, and handle postbacks
 
-### 💭 Instagram Comment Automation
-
-- Auto-reply to Instagram post comments
-- Send private DM after a comment trigger
-- Specific-post automations
-- Global keyword automations
-- Reply-all mode for selected posts
-- Public comment reply like “Check your DMs”
-- Comment-to-DM funnels for lead magnets, links, offers, downloads, coupons, courses, and products
-
-### 📖 Instagram Story Automation
-
-- Story mention automation
-- Story reply automation
-- Story reaction automation
-- Emoji reaction triggers
-- Specific story matching support
-- Automatic DM responses for story engagement
-
-### 🤖 AI Instagram Auto-Replies
-
-- AI fallback when no keyword automation matches
-- Custom AI personality context per account
-- Reads recent conversation history
-- Matches language and tone: English, Hindi, Hinglish, casual, formal
-- Short human-like replies
-- Typing indicators
-- Random delay before response for more natural behavior
-- Proxy-based AI gateway support via `/api/groq/chat`
-
-### 🧊 Instagram Ice Breakers
-
-- Add up to 4 Instagram Ice Breakers
-- Save question + auto-response
-- Sync Ice Breakers to Instagram Messenger profile
-- Handle Ice Breaker postback responses in webhook
-
-### 📥 Built-in Inbox
-
-- Conversation list
-- Message history
-- Manual DM replies
-- Store incoming and outgoing Instagram messages
-- Useful for creators who want automation plus manual support
-
-### 📊 Dashboard
-
-- Automation count
-- Active triggers
-- Audience reached
-- Messages sent
-- Recent activity
-- Quick view of account automation health
+### 🤖 AI Auto-Replies & Live Inbox
+- **AI Fallback Replies** when no keyword rule matches, with custom account personality and conversation history context
+- **Live Inbox** for viewing conversations, message history, and sending manual replies
+- **Analytics & Diagnostics** dashboard for monitoring automation health and webhook events
+- **MCP Server** (`packages/copium-builder-mcp`) for managing automations, inbox, and analytics from MCP-compatible clients
 
 ---
 
 ## 🧱 Tech Stack
 
-- **Framework:** Next.js 16 App Router
-- **Frontend:** React 19, TypeScript
-- **Styling:** Tailwind CSS, shadcn/ui-style components
-- **Icons:** Lucide React
-- **Database:** Supabase Postgres
-- **Storage:** Supabase Storage
-- **Deployment:** Vercel
-- **Analytics:** Vercel Analytics
-- **Instagram API:** Instagram API with Instagram Login, Graph API v24.0
-- **AI Gateway:** Groq/OpenAI-compatible proxy pattern
+- **Framework:** Next.js 16 (App Router)
+- **Frontend:** React 19, TypeScript, Tailwind CSS, Radix UI
+- **Database & Storage:** Supabase (Postgres + RLS + Storage)
+- **Package Manager:** pnpm
+- **Deployment:** Vercel + Vercel Analytics
+- **Instagram API:** Meta / Instagram Graph API
+- **AI Gateway:** Groq / OpenAI-compatible proxy
 
 ---
 
 ## 🏗️ Architecture
 
 ```txt
-Instagram User
-     ↓
-Instagram Webhook
-     ↓
-Next.js API Routes
-     ↓
-Automation Matcher
-     ↓
-Supabase Database
-     ↓
-Instagram Graph API Reply
-```
-
-Important modules:
-
-```txt
 app/api/instagram/callback       OAuth login + token exchange
-app/api/instagram/webhook        DM/comment/story webhook brain
+app/api/instagram/webhook        DM / comment / story webhook handler
 app/api/instagram/media          User media list (reels, photos)
 app/api/automations              Automation CRUD
 app/api/ice-breakers             Ice Breaker management + sync
-app/api/inbox                    Conversations, messages, manual send
+app/api/inbox                    Conversations, messages, manual send & sync
 app/api/groq                     AI auto-reply settings + chat proxy
-components/dashboard             Dashboard and automations UI
-components/inbox                 Live inbox UI
+app/api/diagnostics              Webhook & system diagnostics
+app/api/cron/reconcile-comments  Scheduled comment reconciliation
+app/dashboard                    Analytics, automations, inbox, ice-breakers, diagnostics, MCP, settings
+packages/copium-builder-mcp      Local MCP server package
 lib/supabase-server.ts           Supabase server client (RLS-aware)
 lib/supabase-admin.ts            Service-role client (bypasses RLS)
 lib/supabase-migrate.ts          Runtime migration runner
-lib/unlock-tracking.ts           3-attempt gate-cap counter (RPC-backed)
-lib/instagram-api.ts             sendCardDM, sendTextDM, buildFollowGateCard, etc.
-schema.sql                       Canonical database schema (run in SQL editor)
-db                               Legacy schema fragment (see schema.sql)
-scripts/                         Legacy per-feature SQL migrations
+lib/unlock-tracking.ts           Follow-gate attempt counter (RPC-backed)
+lib/instagram-api.ts             Instagram Graph API helpers
+schema.sql                       Canonical database schema
 ```
 
 ---
 
-## ⚡ Quick Start: Self Host
+## ⚡ Quick Start: Self-Host
 
-### 1. Clone the repo
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/notlasandu/unloop-social.git
@@ -270,85 +87,23 @@ cd unloop-social
 ### 2. Install dependencies
 
 ```bash
-npm install
+pnpm install
 ```
 
-You can also use Bun or pnpm if that is your preferred package manager.
+### 3. Set up Supabase
 
-### 3. Create a Supabase project
-
-- Create a new project on Supabase
-- Copy your project URL
-- Copy anon key
-- Copy service role key
-
-#### 3a. Apply the database schema
-
-Run **`schema.sql`** in the Supabase SQL editor (**Database → SQL editor → New query**):
-
-```txt
-1. Open the Supabase dashboard for your project
-2. Click "SQL editor" in the left sidebar
-3. Click "New query"
-4. Paste the entire contents of schema.sql (project root)
-5. Click "Run" (or Ctrl+Enter)
-```
-
-`schema.sql` is the canonical source of truth for the database. It is idempotent (every `CREATE` uses `IF NOT EXISTS`) and safe to re-run. The same file is also bundled into the Vercel serverless bundle and the runtime migration runner (`lib/supabase-migrate.ts`) runs the equivalent `CREATE TABLE / INDEX / EXTENSION` statements on every cold start, so new environments self-heal.
-
-**One-time manual steps that the auto-migrator does NOT run** (applied automatically by `schema.sql` when you paste it into the SQL editor — they need the `anon` role, which the migration runner does not switch into):
-
-- `CREATE POLICY` (per-user RLS policies)
-- `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`
-- `CREATE OR REPLACE FUNCTION` (RPCs like `bump_unlock_attempt`)
-
-#### 3b. Schedule the hourly cleanup (recommended)
-
-The follower-gate cap records unlock attempts in `public.unlock_attempts`. Stale entries (older than 24h) get cleaned up by either the read path or the `bump_unlock_attempt` RPC's `ON CONFLICT` clause, but a small footprint will still accumulate. Set up an hourly cleanup:
-
-1. Open **Database → Extensions** in the Supabase dashboard
-2. Enable `pg_cron`
-3. Run this SQL once in the SQL editor:
+1. Create a new Supabase project and copy your **Project URL**, **Anon Key**, and **Service Role Key**.
+2. Open **Database → SQL Editor → New query** and run the entire contents of `schema.sql` (idempotent; safe to re-run).
+3. *(Recommended)* Enable `pg_cron` under **Database → Extensions** and schedule hourly cleanup for follow-gate tracking:
 
 ```sql
 SELECT cron.schedule('purge-unlock-attempts', '0 * * * *',
   $$DELETE FROM public.unlock_attempts WHERE updated_at < NOW() - INTERVAL '24 hours'$$);
 ```
 
-To manually purge right now:
+### 4. Configure environment variables
 
-```sql
-DELETE FROM public.unlock_attempts WHERE updated_at < NOW() - INTERVAL '24 hours';
-```
-
-#### 3c. Verify the install
-
-```sql
--- Should return 12 tables
-SELECT count(*) FROM information_schema.tables
-WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
-
--- Should return the function
-SELECT proname FROM pg_proc WHERE proname = 'bump_unlock_attempt';
-```
-
-If either query returns 0, re-run `schema.sql` from the SQL editor.
-
-### 4. Create a Meta / Instagram app
-
-You need an Instagram Business or Creator account and a Meta Developer app configured for Instagram Login and webhooks.
-
-Required Instagram scopes used by the app:
-
-```txt
-instagram_business_basic
-instagram_business_manage_messages
-instagram_business_manage_comments
-```
-
-### 5. Configure environment variables
-
-Create `.env.local`:
+Create `.env.local` (see `.env.example` for reference):
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
@@ -365,186 +120,29 @@ GATEWAY_SECRET=your_ai_gateway_secret
 API_SECRET_KEY=your_internal_hook_secret
 ```
 
-### 6. Run locally
+> **Security:** Never expose `SUPABASE_SERVICE_ROLE_KEY`, `INSTAGRAM_APP_SECRET`, user access tokens, or `API_SECRET_KEY` in client-side code.
+
+### 5. Run locally
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
-Open:
-
-```txt
-http://localhost:3000
-```
-
----
-
-## 🔐 Environment Variables
-
-| Variable | Required | Description |
-|---|---:|---|
-| `NEXT_PUBLIC_SUPABASE_URL` | ✅ | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | ✅ | Supabase anon/public key |
-| `SUPABASE_SERVICE_ROLE_KEY` | ✅ | Supabase service role key for API routes |
-| `NEXT_PUBLIC_INSTAGRAM_APP_ID` | ✅ | Public Instagram app/client ID |
-| `INSTAGRAM_APP_ID` | ✅ | Server-side Instagram app ID |
-| `INSTAGRAM_APP_SECRET` | ✅ | Instagram app secret for token exchange |
-| `NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI` | ✅ | OAuth redirect URI |
-| `INSTAGRAM_WEBHOOK_VERIFY_TOKEN` | ✅ | Webhook verification token |
-| `GATEWAY_SECRET` | Optional | Secret used for AI gateway/proxy calls |
-| `API_SECRET_KEY` | Optional | Internal API secret for publishing hooks |
-
-**Security note:** never expose `SUPABASE_SERVICE_ROLE_KEY`, `INSTAGRAM_APP_SECRET`, user access tokens, or `API_SECRET_KEY` in client-side code.
+Open `http://localhost:3000`.
 
 ---
 
 ## ▲ Deploy to Vercel
 
-1. Fork this repository
-2. Import it into Vercel
-3. Add all environment variables
-4. Set the production redirect URI in Meta Developer Console
-5. Set your webhook callback URL:
-
-```txt
-https://your-domain.com/api/instagram/webhook
-```
-
-6. Deploy
-7. Connect your Instagram Business/Creator account
-8. Create your first automation
-
----
-
-## 🧪 Testing Checklist
-
-Before going live, test these flows:
-
-- Login with Instagram Business/Creator account
-- Create a DM keyword automation
-- Send a test DM from another Instagram account
-- Create a comment keyword automation
-- Comment on a selected post
-- Confirm public comment reply + private DM
-- Add Ice Breakers and verify they sync
-- Toggle AI auto-reply and send an unmatched DM
-- Test inbox manual reply
-
----
-
-## ❓ FAQ
-
-### Is there a free alternative to ManyChat for Instagram?
-
-Yes — Unloop Social is a free, open-source ManyChat alternative. You self-host it on Vercel and Supabase free tiers, connect your Instagram Business or Creator account through the official Instagram API, and get DM keyword automation, comment-to-DM funnels, story-reply automation, and a live inbox without any monthly fee.
-
-### How do I automate Instagram DMs for free?
-
-Deploy Unloop Social (about 18 minutes with the [video guide](https://youtu.be/kIMQe__d37I)), connect your Instagram professional account, and create a keyword rule — for example, auto-reply to every DM containing "price". Replies can be text, images, quick-reply chips, or button cards.
-
-### How does comment-to-DM automation work?
-
-When someone comments a trigger word (like "link") on your post, Instagram sends a webhook to your deployment. Unloop Social posts a public reply ("Check your DMs!") and sends the commenter a private DM with your link or lead magnet — the same funnel ManyChat charges for.
-
-### Is this allowed by Instagram?
-
-Yes — Unloop Social uses the official Instagram API with Instagram Login and its approved permissions. Every reply is triggered by a user-initiated message or comment, within Instagram's messaging window rules. It does not scrape, mass-DM, or bypass rate limits.
-
-### Do I need a server?
-
-No dedicated server — it runs on Vercel serverless functions with a Supabase Postgres database. Both have free tiers that comfortably handle a creator account.
-
-### ManyChat vs Chatfuel vs Unloop Social?
-
-ManyChat and Chatfuel are excellent hosted products with polished UIs and paid plans. Unloop Social trades the polish for ownership: full source code, your own database, unlimited customization, and $0/month.
-
----
-
-## 📈 SEO Use Cases
-
-Unloop Social can be used as:
-
-- Free ManyChat alternative
-- Open-source ManyChat alternative
-- Free Chatfuel alternative for Instagram
-- Instagram DM automation tool
-- Instagram comment automation tool
-- Instagram chatbot platform
-- Instagram AI auto-reply bot
-- Instagram lead generation bot
-- Comment-to-DM automation tool
-- Instagram story automation software
-- Self-hosted social media automation
-- Instagram marketing automation dashboard
-- Creator automation CRM
-- Instagram inbox automation
-- Open-source Instagram API starter
-
----
-
-## ⚠️ Important Notes
-
-- Instagram APIs require correct Meta app permissions and review for production use.
-- Some features may require your Instagram account to be Business or Creator type.
-- Webhooks must be reachable from the public internet.
-- Hosted tester access may require approval depending on Meta app tester roles.
-- Respect Instagram Platform Terms and anti-spam policies.
-- Do not use automation to spam, deceive, scrape, or abuse users.
-
----
-
-## 🗺️ Roadmap
-
-- [ ] One-click Vercel deploy button
-- [ ] Docker setup
-- [ ] Better onboarding wizard
-- [ ] Automation templates
-- [ ] Multi-account workspace support
-- [ ] AI model selector
-- [ ] Better analytics charts
-- [ ] Webhook event debugger
-- [ ] Export/import automations
-- [x] Public demo video
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome.
-
-Join our **[Discord community](https://discord.gg/7J9E7bNvX)** for discussions, support, and updates!
-
-Join our **[Telegram group](https://t.me/instagramautomationp8)** for quick help, updates, and community chat!
-
-Good first issues:
-
-- Improve setup docs
-- Add Docker support
-- Add more automation templates
-- Improve dashboard analytics
-- Add tests for API routes
-- Improve webhook logging
-- Add provider-agnostic AI configuration
-
----
-
-## ❤️ Sponsors
-
-A huge thank you to our amazing sponsors for supporting this project!
-
-- [@Divypratap93](https://github.com/Divypratap93) — $10 🇬🇧
-
----
-
-
-## ⭐ Support
-
-If this project helps you avoid paying for expensive Instagram automation tools, please star the repo.
-
-Stars help more developers discover open-source Instagram automation, self-hosted creator tools, and AI-powered social media workflows.
+1. Import `notlasandu/unloop-social` into Vercel.
+2. Add the environment variables from `.env.local` (updating `NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI` to your production domain).
+3. In the Meta Developer Console, set your OAuth redirect URI and webhook callback URL:
+   - **Redirect URI:** `https://your-domain.com/api/instagram/callback`
+   - **Webhook URL:** `https://your-domain.com/api/instagram/webhook`
+4. Deploy and connect your Instagram Business or Creator account.
 
 ---
 
 ## 📄 License
 
-MIT License. Use it, fork it, self-host it, customize it, and build on top of it.
+MIT License. See [LICENSE](LICENSE) for details.
