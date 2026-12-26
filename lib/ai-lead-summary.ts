@@ -32,15 +32,30 @@ export async function updateRollingLeadSummary(params: {
 
   try {
     const ai = new GoogleGenAI({ apiKey })
-    const interaction = await ai.interactions.create({
-      model,
-      input: prompt,
-      generation_config: {
-        temperature: 0.1,
-        max_output_tokens: 90,
-      },
-      store: false,
-    })
+    const callSummary = (targetModel: string) =>
+      ai.interactions.create({
+        model: targetModel,
+        input: prompt,
+        generation_config: {
+          temperature: 0.1,
+          max_output_tokens: 90,
+        },
+        store: false,
+      })
+
+    let interaction
+    try {
+      interaction = await callSummary(model)
+    } catch (err: any) {
+      const msg = String(err?.message || err || "")
+      const transient = err?.status === 503 || err?.status === 429 || /503|429|high demand|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(msg)
+      if (transient && model !== "gemma-4-26b-a4b-it") {
+        console.warn(`[lead-summary] ${model} busy; falling back to gemma-4-26b-a4b-it`)
+        interaction = await callSummary("gemma-4-26b-a4b-it")
+      } else {
+        throw err
+      }
+    }
 
     const summary = interaction.output_text?.trim().replace(/\s+/g, " ").slice(0, 320)
     if (!summary) return null

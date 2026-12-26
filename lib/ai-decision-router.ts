@@ -32,10 +32,10 @@ export async function evaluateIncomingDmDecision(params: {
   leadSummary?: string | null
   recentHistory?: string | null
 }): Promise<IncomingDmDecisionResult> {
-  const fallback: IncomingDmDecisionResult = {
-    route: "business_reply",
-    needsRuleLookup: true,
-    needsContactOrLink: true,
+  const failClosedEscalate: IncomingDmDecisionResult = {
+    route: "escalate",
+    needsRuleLookup: false,
+    needsContactOrLink: false,
     confidence: 0,
     tokensUsed: 0,
   }
@@ -85,6 +85,7 @@ export async function evaluateIncomingDmDecision(params: {
 
   const runWithModel = async (modelId: string) =>
     ai.decisions.create({
+      api_version: "v1beta",
       model: toModelPath(modelId),
       input,
       questions,
@@ -97,12 +98,13 @@ export async function evaluateIncomingDmDecision(params: {
     if (isRateLimit(err) && params.decisionModel.trim() !== "gemini-decision-1") {
       try {
         res = await runWithModel("gemini-decision-1")
-      } catch {
-        return fallback
+      } catch (fbErr: any) {
+        console.warn("[decision-router] Pre-router fallback failed; escalating:", String(fbErr?.message || fbErr || "").slice(0, 140))
+        return failClosedEscalate
       }
     } else {
-      console.warn("[decision-router] Pre-router skipped:", String(err?.message || err || "").slice(0, 140))
-      return fallback
+      console.warn("[decision-router] Pre-router error; escalating:", String(err?.message || err || "").slice(0, 140))
+      return failClosedEscalate
     }
   }
 
@@ -146,6 +148,7 @@ export async function evaluateDraftToneGate(params: {
   const ai = new GoogleGenAI({ apiKey: params.apiKey })
   try {
     const res = await ai.decisions.create({
+      api_version: "v1beta",
       model: toModelPath(params.toneGateModel),
       input: `INTENT: ${params.intent || "business_reply"}\nDRAFT REPLY:\n${params.draftReply}`,
       questions: {

@@ -889,7 +889,7 @@ export async function POST(request: NextRequest) {
                     platform: dmPlatform,
                     sender_type: looksLikeTemplateEcho ? "bot" : "user",
                     is_from_instagram: !isFb,
-                    attachments: event.message?.attachments || null,
+                    attachments: event.message?.attachments || [],
                     status: "delivered",
                     created_at: msgCreatedAt,
                   },
@@ -1025,7 +1025,7 @@ export async function POST(request: NextRequest) {
                   content: savedContentOverride || triggerValue,
                   platform: dmPlatform,
                   sender_type: "contact",
-                  attachments: event.message?.attachments || null,
+                  attachments: event.message?.attachments || [],
                   is_from_instagram: !isFb,
                 })
                 if (insertErr) {
