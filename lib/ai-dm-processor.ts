@@ -393,12 +393,14 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     }),
   ])
 
-  if (user.ai_summary_model?.trim()) {
+  if (user.ai_summary_model?.trim() || user.ai_fallback_model?.trim()) {
     await updateRollingLeadSummary({
       supabase,
       conversationId: conv.id,
+      userId: user.id,
       apiKey: decryptedKey,
-      summaryModel: user.ai_summary_model,
+      summaryModel: user.ai_summary_model || user.ai_fallback_model,
+      fallbackModel: user.ai_fallback_model || user.ai_model,
       previousSummary: conv.ai_lead_summary,
       recentTurns: [...mergedTurns, { role: "assistant", content: finalReply }],
     })

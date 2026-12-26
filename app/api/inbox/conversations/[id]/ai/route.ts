@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 import { decryptApiKey } from "@/lib/secret-crypto"
 import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
+import { updateRollingLeadSummary } from "@/lib/ai-lead-summary"
 
 export async function POST(
   request: NextRequest,
@@ -16,9 +17,67 @@ export async function POST(
 
   const { id } = await context.params
   const body = await request.json().catch(() => ({}))
+  const action = typeof body?.action === "string" ? body.action : "suggest_reply"
   const hint = typeof body?.hint === "string" ? body.hint.trim() : ""
 
   const supabase = getSupabaseAdmin()
+
+  if (action === "summarize") {
+    const [{ data: conv }, { data: user }, { data: recentMsgs }] = await Promise.all([
+      supabase
+        .from("conversations")
+        .select("id, user_id, ai_lead_summary")
+        .eq("id", id)
+        .eq("user_id", sessionUserId)
+        .maybeSingle(),
+      supabase
+        .from("users")
+        .select("id, groq_api_key, ai_model, ai_fallback_model, ai_summary_model")
+        .eq("id", sessionUserId)
+        .maybeSingle(),
+      supabase
+        .from("messages")
+        .select("sender_type, content")
+        .eq("conversation_id", id)
+        .order("created_at", { ascending: false })
+        .limit(12),
+    ])
+
+    if (!conv || !user) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
+    }
+
+    const turns = (recentMsgs || [])
+      .slice()
+      .reverse()
+      .filter((m: any) => typeof m.content === "string" && m.content.trim())
+      .map((m: any) => ({
+        role: (m.sender_type === "contact" ? "user" : "assistant") as "user" | "assistant",
+        content: m.content.trim(),
+      }))
+
+    if (turns.length === 0) {
+      return NextResponse.json({ error: "No messages to summarize yet" }, { status: 400 })
+    }
+
+    const res = await updateRollingLeadSummary({
+      supabase,
+      conversationId: conv.id,
+      userId: Number(sessionUserId),
+      apiKey: decryptApiKey(user.groq_api_key),
+      summaryModel: user.ai_summary_model || user.ai_fallback_model || user.ai_model,
+      fallbackModel: user.ai_fallback_model || user.ai_model,
+      previousSummary: conv.ai_lead_summary,
+      recentTurns: turns,
+    })
+
+    if (!res.summary) {
+      return NextResponse.json({ error: res.error || "Could not generate lead summary" }, { status: 500 })
+    }
+
+    return NextResponse.json({ ok: true, summary: res.summary })
+  }
+
   const [{ data: conv }, { data: user }, { data: lastContact }] = await Promise.all([
     supabase
       .from("conversations")

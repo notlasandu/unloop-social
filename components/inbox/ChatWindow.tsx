@@ -12,6 +12,8 @@ import {
   X,
   Paperclip,
   Sparkles,
+  PanelRight,
+  RefreshCw,
 } from "lucide-react"
 import { toast } from "sonner"
 import { SectionLoader } from "@/components/ui/unloop-loader"
@@ -64,7 +66,8 @@ export function ChatWindow({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [aiUpdating, setAiUpdating] = useState(false)
   const [suggestingReply, setSuggestingReply] = useState(false)
-  const [showLeadIntel, setShowLeadIntel] = useState(false)
+  const [summarizing, setSummarizing] = useState(false)
+  const [showLeadPanel, setShowLeadPanel] = useState(false)
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -340,6 +343,32 @@ export function ChatWindow({
     }
   }
 
+  const handleGenerateSummary = async () => {
+    if (!conversationId || summarizing) return
+    setSummarizing(true)
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversationId}/ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "summarize" }),
+      })
+      const data = await res.json()
+      if (res.ok && data?.summary) {
+        onConversationPatch?.({ ai_lead_summary: data.summary })
+        invalidateCache(`inbox_convs_${userId}_all`)
+        invalidateCache(`inbox_convs_${userId}_hot`)
+        invalidateCache(`inbox_convs_${userId}_needs_you`)
+        invalidateCache(`inbox_convs_${userId}_${platform}`)
+      } else {
+        toast.error(data?.error || "Could not generate summary")
+      }
+    } catch {
+      toast.error("Network error generating summary")
+    } finally {
+      setSummarizing(false)
+    }
+  }
+
   const isMessageFromMe = (msg: Message) =>
     msg.sender_type
       ? msg.sender_type !== "contact"
@@ -348,7 +377,8 @@ export function ChatWindow({
       : !msg.is_from_instagram
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background relative min-w-0">
+    <div className="flex-1 flex h-full bg-background relative min-w-0 overflow-hidden">
+      <div className="flex-1 flex flex-col h-full bg-background relative min-w-0">
       {/* Header */}
       <header className="min-h-14 pt-[env(safe-area-inset-top)] border-b border-border flex items-center justify-between gap-2 px-3 md:px-5 py-2 bg-background shrink-0 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -391,36 +421,60 @@ export function ChatWindow({
         </div>
 
         {conversation && (
-          <button
-            type="button"
-            disabled={aiUpdating}
-            onClick={() => void handleAiAction(isAiPaused || isEscalated ? "resume" : "pause_24h")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 min-h-[38px] md:min-h-[32px] text-xs font-medium transition-colors shrink-0",
-              isEscalated
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
-                : isAiPaused
-                ? "border-border bg-muted text-foreground hover:bg-accent"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
-            )}
-          >
-            {isEscalated ? (
-              <>
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Resume AI</span>
-              </>
-            ) : isAiPaused ? (
-              <>
-                <PlayCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Resume AI</span>
-              </>
-            ) : (
-              <>
-                <PauseCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Pause AI</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLeadPanel((v) => !v)}
+              aria-label="Toggle lead info panel"
+              title="Lead summary & scores"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 min-h-[38px] md:min-h-[32px] text-xs font-medium transition-colors shrink-0",
+                showLeadPanel
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-accent"
+              )}
+            >
+              <PanelRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Lead Info</span>
+              {typeof conversation.ai_potential_score === "number" &&
+                typeof conversation.ai_heat_score === "number" && (
+                  <span className="rounded-full bg-background px-1.5 py-0.2 text-[10px] font-semibold text-foreground">
+                    {conversation.ai_potential_score}/{conversation.ai_heat_score}
+                  </span>
+                )}
+            </button>
+
+            <button
+              type="button"
+              disabled={aiUpdating}
+              onClick={() => void handleAiAction(isAiPaused || isEscalated ? "resume" : "pause_24h")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 min-h-[38px] md:min-h-[32px] text-xs font-medium transition-colors shrink-0",
+                isEscalated
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
+                  : isAiPaused
+                  ? "border-border bg-muted text-foreground hover:bg-accent"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+              )}
+            >
+              {isEscalated ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Resume AI</span>
+                </>
+              ) : isAiPaused ? (
+                <>
+                  <PlayCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Resume AI</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Pause AI</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </header>
 
@@ -431,71 +485,6 @@ export function ChatWindow({
           <p className="leading-snug">
             <span className="font-semibold">Escalated to you:</span> {conversation.ai_escalation_reason}
           </p>
-        </div>
-      )}
-
-      {/* Lead Scoring & Diagnostic Intelligence Strip */}
-      {(typeof conversation?.ai_potential_score === "number" ||
-        Boolean(conversation?.ai_lead_summary) ||
-        Boolean(conversation?.ai_diagnostic_data)) && (
-        <div className="px-4 py-2 bg-muted/40 border-b border-border text-xs shrink-0 space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {typeof conversation?.ai_potential_score === "number" && (
-                <span className="rounded-full bg-background border border-border px-2 py-0.5 text-[11px] font-medium text-foreground">
-                  Fit {conversation.ai_potential_score}/5
-                </span>
-              )}
-              {typeof conversation?.ai_heat_score === "number" && (
-                <span className="rounded-full bg-background border border-border px-2 py-0.5 text-[11px] font-medium text-foreground">
-                  🔥 Heat {conversation.ai_heat_score}/5
-                </span>
-              )}
-              {conversation?.ai_diagnostic_data?.source === "booking_confirmed" ? (
-                <span className="rounded-full bg-emerald-500/15 text-emerald-500 px-2 py-0.5 text-[11px] font-semibold">
-                  📅 Call Booked
-                </span>
-              ) : conversation?.ai_diagnostic_data ? (
-                <span className="rounded-full bg-sky-500/15 text-sky-400 px-2 py-0.5 text-[11px] font-semibold">
-                  📋 Diagnostic Synced
-                </span>
-              ) : null}
-            </div>
-            {(conversation?.ai_lead_summary || conversation?.ai_diagnostic_data) && (
-              <button
-                type="button"
-                onClick={() => setShowLeadIntel((v) => !v)}
-                className="text-[11px] text-muted-foreground hover:text-foreground underline"
-              >
-                {showLeadIntel ? "Hide details" : "Lead details"}
-              </button>
-            )}
-          </div>
-          {showLeadIntel && (
-            <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
-              {conversation?.ai_lead_summary && (
-                <p>
-                  <strong className="text-foreground">Summary:</strong> {conversation.ai_lead_summary}
-                </p>
-              )}
-              {conversation?.ai_diagnostic_data && (
-                <p>
-                  <strong className="text-foreground">Form:</strong>{" "}
-                  {[
-                    conversation.ai_diagnostic_data.businessName,
-                    conversation.ai_diagnostic_data.businessModel,
-                    conversation.ai_diagnostic_data.industry,
-                    conversation.ai_diagnostic_data.tier
-                      ? `Tier: ${conversation.ai_diagnostic_data.tier}`
-                      : null,
-                    conversation.ai_diagnostic_data.contactValue,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "Submitted"}
-                </p>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -767,6 +756,107 @@ export function ChatWindow({
           </Button>
         </div>
       </form>
+      </div>
+
+      {/* Collapsible Lead Intelligence Side Panel */}
+      {showLeadPanel && conversation && (
+        <aside className="fixed inset-y-0 right-0 z-50 w-80 max-w-[90vw] lg:static lg:z-auto lg:w-72 xl:w-80 border-l border-border bg-card flex flex-col h-full shrink-0 shadow-xl lg:shadow-none">
+          <div className="min-h-14 px-4 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Lead Intelligence
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowLeadPanel(false)}
+              aria-label="Close lead info panel"
+              className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
+            {/* Scores */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-border bg-background p-3">
+                <span className="text-[11px] text-muted-foreground block">Potential Fit</span>
+                <span className="text-base font-semibold text-foreground mt-0.5 block">
+                  {typeof conversation.ai_potential_score === "number"
+                    ? `${conversation.ai_potential_score} / 5`
+                    : "—"}
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <span className="text-[11px] text-muted-foreground block">Buying Heat</span>
+                <span className="text-base font-semibold text-foreground mt-0.5 block">
+                  {typeof conversation.ai_heat_score === "number"
+                    ? `🔥 ${conversation.ai_heat_score} / 5`
+                    : "—"}
+                </span>
+              </div>
+            </div>
+
+            {/* Rolling Summary + Manual Generate/Refresh */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">AI Lead Summary</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleGenerateSummary()}
+                  disabled={summarizing}
+                  className="h-7 px-2.5 text-[11px] gap-1.5"
+                >
+                  <RefreshCw className={cn("w-3 h-3", summarizing && "animate-spin")} aria-hidden="true" />
+                  <span>{summarizing ? "Summarizing…" : conversation.ai_lead_summary ? "Refresh" : "Generate"}</span>
+                </Button>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3 text-xs leading-relaxed text-muted-foreground">
+                {conversation.ai_lead_summary || "No summary yet. Click Generate to summarize this thread."}
+              </div>
+            </div>
+
+            {/* Diagnostic Form / Booking Sync */}
+            <div className="space-y-2">
+              <span className="font-semibold text-foreground block">Diagnostic Form &amp; Booking</span>
+              {conversation.ai_diagnostic_data ? (
+                <div className="rounded-xl border border-border bg-background p-3 space-y-1.5 text-[11px] text-muted-foreground">
+                  <div className="font-semibold text-foreground">
+                    {conversation.ai_diagnostic_data.source === "booking_confirmed"
+                      ? "📅 Call Booked"
+                      : conversation.ai_diagnostic_data.source === "guide_lead"
+                      ? "📘 Guide Unlocked"
+                      : "📋 Diagnostic Submitted"}
+                  </div>
+                  {conversation.ai_diagnostic_data.businessName && (
+                    <p><strong className="text-foreground">Business:</strong> {conversation.ai_diagnostic_data.businessName}</p>
+                  )}
+                  {conversation.ai_diagnostic_data.businessModel && (
+                    <p><strong className="text-foreground">Model:</strong> {conversation.ai_diagnostic_data.businessModel}</p>
+                  )}
+                  {conversation.ai_diagnostic_data.industry && (
+                    <p><strong className="text-foreground">Industry:</strong> {conversation.ai_diagnostic_data.industry}</p>
+                  )}
+                  {conversation.ai_diagnostic_data.tier && (
+                    <p><strong className="text-foreground">Tier:</strong> {conversation.ai_diagnostic_data.tier}</p>
+                  )}
+                  {conversation.ai_diagnostic_data.contactValue && (
+                    <p><strong className="text-foreground">Contact:</strong> {conversation.ai_diagnostic_data.contactValue}</p>
+                  )}
+                  {conversation.ai_diagnostic_data.bookingStartTime && (
+                    <p><strong className="text-foreground">Call Time:</strong> {conversation.ai_diagnostic_data.bookingStartTime}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  Not submitted yet. Syncs automatically when they use a tracked link.
+                </p>
+              )}
+            </div>
+          </div>
+        </aside>
+      )}
     </div>
   )
 }
