@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabase
     .from("users")
     .select(
-      "groq_auto_reply_enabled, groq_api_key, ai_base_url, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_delay_min_sec, ai_delay_max_sec, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url",
+      "groq_auto_reply_enabled, groq_api_key, ai_base_url, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_summary_model, ai_tone_gate_model, ai_embedding_model, ai_curation_model, ai_escalation_draft_model, ai_transcribe_model, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_delay_min_sec, ai_delay_max_sec, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url",
     )
     .eq("id", userId)
     .single()
@@ -31,6 +31,12 @@ export async function GET(request: NextRequest) {
       ai_decision_model: "",
       ai_fallback_model: "",
       ai_shadow_model: "",
+      ai_summary_model: "",
+      ai_tone_gate_model: "",
+      ai_embedding_model: "",
+      ai_curation_model: "",
+      ai_escalation_draft_model: "",
+      ai_transcribe_model: "",
       ai_voice_notes: "",
       ai_cold_dm_enabled: true,
       ai_delay_min_sec: 15,
@@ -79,6 +85,12 @@ export async function GET(request: NextRequest) {
     ai_decision_model: data.ai_decision_model ?? "",
     ai_fallback_model: data.ai_fallback_model ?? "",
     ai_shadow_model: data.ai_shadow_model ?? "",
+    ai_summary_model: data.ai_summary_model ?? "",
+    ai_tone_gate_model: data.ai_tone_gate_model ?? "",
+    ai_embedding_model: data.ai_embedding_model ?? "",
+    ai_curation_model: data.ai_curation_model ?? "",
+    ai_escalation_draft_model: data.ai_escalation_draft_model ?? "",
+    ai_transcribe_model: data.ai_transcribe_model ?? "",
     ai_voice_notes: data.ai_voice_notes ?? "",
     ai_cold_dm_enabled: data.ai_cold_dm_enabled ?? true,
     ai_delay_min_sec: data.ai_delay_min_sec ?? 15,
@@ -121,6 +133,12 @@ export async function PUT(request: NextRequest) {
   if (typeof body.ai_decision_model === "string") update.ai_decision_model = body.ai_decision_model.trim() || null
   if (typeof body.ai_fallback_model === "string") update.ai_fallback_model = body.ai_fallback_model.trim() || null
   if (typeof body.ai_shadow_model === "string") update.ai_shadow_model = body.ai_shadow_model.trim() || null
+  if (typeof body.ai_summary_model === "string") update.ai_summary_model = body.ai_summary_model.trim() || null
+  if (typeof body.ai_tone_gate_model === "string") update.ai_tone_gate_model = body.ai_tone_gate_model.trim() || null
+  if (typeof body.ai_embedding_model === "string") update.ai_embedding_model = body.ai_embedding_model.trim() || null
+  if (typeof body.ai_curation_model === "string") update.ai_curation_model = body.ai_curation_model.trim() || null
+  if (typeof body.ai_escalation_draft_model === "string") update.ai_escalation_draft_model = body.ai_escalation_draft_model.trim() || null
+  if (typeof body.ai_transcribe_model === "string") update.ai_transcribe_model = body.ai_transcribe_model.trim() || null
   if (typeof body.ai_voice_notes === "string") update.ai_voice_notes = body.ai_voice_notes
   if (typeof body.ai_cold_dm_enabled === "boolean") update.ai_cold_dm_enabled = body.ai_cold_dm_enabled
   if (typeof body.ai_delay_min_sec === "number") update.ai_delay_min_sec = Math.max(5, Math.min(60, Math.round(body.ai_delay_min_sec)))

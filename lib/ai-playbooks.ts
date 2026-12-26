@@ -85,7 +85,7 @@ export function computeEffectiveTalkativeness(input: QuotaComputeInput): Effecti
     }
   }
 
-  const tokenBudget = Math.max(1000, input.dailyTokenBudget || 250000)
+  const tokenBudget = Math.max(1000, input.dailyTokenBudget || 1000000)
   const reqBudget = Math.max(10, input.dailyRequestBudget || 500)
   const usagePct = Math.min(100, Math.round(Math.max(tokens / tokenBudget, requests / reqBudget) * 100))
 

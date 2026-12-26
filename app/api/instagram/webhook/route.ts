@@ -28,6 +28,10 @@ import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
 import { normalizeMessageId } from "@/lib/message-id"
+import { decryptApiKey } from "@/lib/secret-crypto"
+import { evaluateIncomingDmDecision } from "@/lib/ai-decision-router"
+import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
+import { transcribeAudioAttachment } from "@/lib/ai-transcribe"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -914,6 +918,10 @@ export async function POST(request: NextRequest) {
 
           let triggerType = ""
           let triggerValue = ""
+          let savedContentOverride: string | null = null
+          const audioAtt = Array.isArray(event.message?.attachments)
+            ? event.message.attachments.find((a: any) => a?.type === "audio" && a?.payload?.url)
+            : null
 
           if (event.message?.quick_reply?.payload) {
             triggerType = "postback"
@@ -924,6 +932,24 @@ export async function POST(request: NextRequest) {
           } else if (event.postback?.payload) {
             triggerType = "postback"
             triggerValue = event.postback.payload
+          } else if (audioAtt) {
+            const geminiKey = decryptApiKey(user.groq_api_key) || process.env.GEMINI_API_KEY
+            const transcript = user.ai_transcribe_model?.trim()
+              ? await transcribeAudioAttachment({
+                  apiKey: geminiKey,
+                  transcribeModel: user.ai_transcribe_model,
+                  audioUrl: audioAtt.payload.url,
+                })
+              : null
+            if (transcript) {
+              triggerType = "keyword"
+              triggerValue = transcript.toLowerCase().trim()
+              savedContentOverride = `🎤 [Voice Note]: ${transcript}`
+            } else {
+              triggerType = "attachment"
+              triggerValue = "[audio]"
+              savedContentOverride = "[Audio]"
+            }
           } else {
             continue
           }
@@ -990,9 +1016,10 @@ export async function POST(request: NextRequest) {
                     user_id: user.id,
                     sender_id: senderId,
                     sender_username: "User",
-                    content: triggerValue,
+                    content: savedContentOverride || triggerValue,
                     platform: dmPlatform,
                     sender_type: "contact",
+                    attachments: event.message?.attachments || null,
                     is_from_instagram: !isFb,
                   },
                   { onConflict: "id", ignoreDuplicates: true },
@@ -1169,6 +1196,7 @@ export async function POST(request: NextRequest) {
                         aiMode !== "off" &&
                         quota.effectiveLevel > 0 &&
                         triggerType !== "postback" &&
+                        triggerType !== "attachment" &&
                         triggerValue &&
                         triggerValue !== "[attachment]" &&
                         conv?.id &&
@@ -1176,7 +1204,7 @@ export async function POST(request: NextRequest) {
                       ) {
                         const { data: convState } = await supabase
                           .from("conversations")
-                          .select("ai_paused_until, ai_playbook_status")
+                          .select("ai_paused_until, ai_playbook_status, ai_lead_summary")
                           .eq("id", conv.id)
                           .maybeSingle()
 
@@ -1187,13 +1215,78 @@ export async function POST(request: NextRequest) {
                         if (!isPaused) {
                           const dmPlat: "ig" | "fb" = isFb ? "fb" : "ig"
                           const triggerMid = conv._incomingMid
+                          let route: "business_reply" | "casual_chat" | "escalate" | "ignore" = "business_reply"
+                          let needsRuleLookup = true
+                          let needsContactOrLink = true
+
+                          const decisionModel = user.ai_decision_model?.trim()
+                          const geminiKey = decryptApiKey(user.groq_api_key) || process.env.GEMINI_API_KEY
+                          if (decisionModel && geminiKey) {
+                            const decision = await evaluateIncomingDmDecision({
+                              apiKey: geminiKey,
+                              decisionModel,
+                              incomingMessage: triggerValue,
+                              leadSummary: convState?.ai_lead_summary,
+                            })
+                            route = decision.route
+                            needsRuleLookup = decision.needsRuleLookup
+                            needsContactOrLink = decision.needsContactOrLink
+                          }
+
+                          if (route === "ignore") {
+                            await Promise.all([
+                              supabase.from("conversations").update({ ai_last_intent: "ignore" }).eq("id", conv.id),
+                              supabase.from("webhook_events").insert({
+                                event_type: "ai_decision_ignored",
+                                user_id: user.id,
+                                data: { conversationId: conv.id, recipientId: senderId, preview: triggerValue.slice(0, 80) },
+                              }),
+                            ])
+                            console.log(`[webhook] 🙈 Decision pre-router ignored DM from ${senderId} (not marked seen)`)
+                            continue
+                          }
+
+                          if (route === "escalate") {
+                            await Promise.all([
+                              supabase
+                                .from("conversations")
+                                .update({
+                                  ai_playbook_status: "escalated",
+                                  ai_escalation_reason: "Pre-router: requires owner attention",
+                                  ai_last_intent: "escalate",
+                                })
+                                .eq("id", conv.id),
+                              supabase.from("webhook_events").insert({
+                                event_type: "ai_decision_escalated",
+                                user_id: user.id,
+                                data: { conversationId: conv.id, recipientId: senderId, preview: triggerValue.slice(0, 80) },
+                              }),
+                            ])
+                            if (user.ai_escalation_draft_model?.trim()) {
+                              after(async () => {
+                                await generateEscalationDraft({
+                                  supabase,
+                                  conversationId: conv.id,
+                                  userId: user.id,
+                                  apiKey: geminiKey,
+                                  draftModel: user.ai_escalation_draft_model,
+                                  embeddingModel: user.ai_embedding_model,
+                                  ownerName: user.username,
+                                  leadSummary: convState?.ai_lead_summary,
+                                  incomingMessage: savedContentOverride || triggerValue,
+                                })
+                              })
+                            }
+                            console.log(`[webhook] 🚨 Decision pre-router escalated DM from ${senderId} (not marked seen)`)
+                            continue
+                          }
 
                           await supabase
                             .from("conversations")
-                            .update({ ai_last_trigger_mid: triggerMid })
+                            .update({ ai_last_trigger_mid: triggerMid, ai_last_intent: route })
                             .eq("id", conv.id)
 
-                          // Mark seen immediately when the DM arrives
+                          // Mark seen immediately only when the assistant intends to reply
                           if (aiMode === "live") {
                             void sendSenderAction(user.access_token, senderId, "mark_seen", dmPlat)
 
@@ -1225,10 +1318,13 @@ export async function POST(request: NextRequest) {
                               triggerMid,
                               platform: dmPlat,
                               recipientId: senderId,
+                              intent: route,
+                              needsRuleLookup,
+                              needsContactOrLink,
                             },
                             { delaySeconds, requestOrigin: request.nextUrl.origin },
                           )
-                          console.log(`[webhook] ⏳ Queued AI DM (${aiMode}, ${delaySeconds}s) for ${senderId}`)
+                          console.log(`[webhook] ⏳ Queued AI DM (${aiMode}, ${route}, ${delaySeconds}s) for ${senderId}`)
                         }
                       }
                       continue

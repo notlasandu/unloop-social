@@ -2,11 +2,22 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Brain, Check, KeyRound, MessageSquare, RefreshCw, Save, ShieldAlert, Sparkles } from "lucide-react"
+import { Brain, Check, Database, KeyRound, MessageSquare, Plus, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 
 type AiMode = "off" | "shadow" | "live"
+type ModelCapability = "text" | "decision" | "embedding" | "transcribe"
+
+interface VoiceExampleItem {
+  id: string
+  intent_category: string
+  lang: string
+  customer_message: string
+  owner_reply: string
+  source: string
+  is_active: boolean
+}
 
 interface QuotaInfo {
   effectiveLevel: 0 | 1 | 2 | 3
@@ -23,16 +34,23 @@ interface GeminiModelOption {
   inputTokenLimit?: number
   outputTokenLimit?: number
   isDecisionModel?: boolean
+  capabilities?: ModelCapability[]
 }
 
 const DEFAULT_GEMINI_MODELS: GeminiModelOption[] = [
-  { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", description: "Recommended Free Tier (15 RPM · 500 RPD · 250K TPM)" },
-  { id: "gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite", description: "Great 429 fallback / shadow · Free Tier (15 RPM · 500 RPD · 250K TPM)" },
-  { id: "gemma-4-31b-it", displayName: "Gemma 4 31B", description: "High RPD fallback · Free Tier (30 RPM · 14.4K RPD · 16K TPM)" },
-  { id: "gemini-helium", displayName: "Gemini Helium", description: "Higher reasoning · Free Tier (5 RPM · 20 RPD)" },
-  { id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", description: "Fast general-purpose · Free Tier (5 RPM · 20 RPD)" },
-  { id: "gemini-decision-2", displayName: "Gemini Decision 2", description: "Zero-output-token pre-router (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true },
-  { id: "gemini-decision-1", displayName: "Gemini Decision 1", description: "Zero-output-token pre-router (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true },
+  { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", description: "Recommended Free Tier (15 RPM · 500 RPD · 250K TPM)", capabilities: ["text"] },
+  { id: "gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite", description: "Great 429 fallback / shadow · Free Tier (15 RPM · 500 RPD · 250K TPM)", capabilities: ["text"] },
+  { id: "gemma-4-31b-it", displayName: "Gemma 4 31B", description: "Background summary / high RPD · Free Tier (30 RPM · 14.4K RPD · 16K TPM)", capabilities: ["text"] },
+  { id: "gemma-4-26b-a4b-it", displayName: "Gemma 4 26B", description: "Background summary / high RPD · Free Tier (30 RPM · 14.4K RPD · 16K TPM)", capabilities: ["text"] },
+  { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", description: "High-reasoning escalation drafts & curation · Free Tier (5 RPM · 20 RPD)", capabilities: ["text"] },
+  { id: "gemini-helium", displayName: "Gemini Helium", description: "Higher reasoning · Free Tier (5 RPM · 20 RPD)", capabilities: ["text"] },
+  { id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", description: "Fast general-purpose · Free Tier (5 RPM · 20 RPD)", capabilities: ["text"] },
+  { id: "gemini-decision-2", displayName: "Gemini Decision 2", description: "Zero-output-token pre-router (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true, capabilities: ["decision"] },
+  { id: "gemini-decision-1", displayName: "Gemini Decision 1", description: "Zero-output-token tone gate / backup (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true, capabilities: ["decision"] },
+  { id: "gemini-embedding-2", displayName: "Gemini Embedding 2", description: "Voice Pool embeddings (100 RPM · 1K RPD · 30K TPM)", capabilities: ["embedding"] },
+  { id: "gemini-embedding-1", displayName: "Gemini Embedding 1", description: "Voice Pool backup embeddings (100 RPM · 1K RPD · 30K TPM)", capabilities: ["embedding"] },
+  { id: "gemini-transcribe-1", displayName: "Gemini Transcribe 1", description: "Voice note transcription (30 RPM · 300 RPD · 100K TPM)", capabilities: ["transcribe"] },
+  { id: "gemini-3.5-transcribe", displayName: "Gemini 3.5 Transcribe", description: "Voice note transcription backup (3 RPM · 25 RPD · 10K TPM)", capabilities: ["transcribe"] },
 ]
 
 const TALKATIVENESS_LABELS: Record<number, { title: string; hint: string }> = {
@@ -54,7 +72,23 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [aiDecisionModel, setAiDecisionModel] = useState("")
   const [aiFallbackModel, setAiFallbackModel] = useState("")
   const [aiShadowModel, setAiShadowModel] = useState("")
+  const [aiSummaryModel, setAiSummaryModel] = useState("")
+  const [aiToneGateModel, setAiToneGateModel] = useState("")
+  const [aiEmbeddingModel, setAiEmbeddingModel] = useState("")
+  const [aiCurationModel, setAiCurationModel] = useState("")
+  const [aiEscalationDraftModel, setAiEscalationDraftModel] = useState("")
+  const [aiTranscribeModel, setAiTranscribeModel] = useState("")
   const [modelOptions, setModelOptions] = useState<GeminiModelOption[]>(DEFAULT_GEMINI_MODELS)
+
+  const [voiceExamples, setVoiceExamples] = useState<VoiceExampleItem[]>([])
+  const [voiceFilter, setVoiceFilter] = useState<"all" | "active" | "pending">("all")
+  const [miningVoice, setMiningVoice] = useState(false)
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState("")
+  const [newExCustomer, setNewExCustomer] = useState("")
+  const [newExOwner, setNewExOwner] = useState("")
+  const [newExIntent, setNewExIntent] = useState("business_reply")
+  const [newExLang, setNewExLang] = useState<"singlish" | "en">("singlish")
+  const [addingVoiceEx, setAddingVoiceEx] = useState(false)
   const [refreshingModels, setRefreshingModels] = useState(false)
   const [modelRefreshError, setModelRefreshError] = useState("")
 
@@ -78,6 +112,12 @@ export function AssistantSettings({ userId }: { userId: string }) {
     setAiDecisionModel(data.ai_decision_model ?? "")
     setAiFallbackModel(data.ai_fallback_model ?? "")
     setAiShadowModel(data.ai_shadow_model ?? "")
+    setAiSummaryModel(data.ai_summary_model ?? "")
+    setAiToneGateModel(data.ai_tone_gate_model ?? "")
+    setAiEmbeddingModel(data.ai_embedding_model ?? "")
+    setAiCurationModel(data.ai_curation_model ?? "")
+    setAiEscalationDraftModel(data.ai_escalation_draft_model ?? "")
+    setAiTranscribeModel(data.ai_transcribe_model ?? "")
     setVoiceNotes(data.ai_voice_notes ?? "")
     setColdDmEnabled(data.ai_cold_dm_enabled ?? true)
     setDelayMin(data.ai_delay_min_sec ?? 15)
@@ -113,6 +153,13 @@ export function AssistantSettings({ userId }: { userId: string }) {
       })
       .catch(() => {})
       .finally(() => setLoading(false))
+
+    fetch(`/api/ai/voice-pool?userId=${userId}`)
+      .then(async (res) => {
+        const data = await res.json()
+        if (res.ok && Array.isArray(data?.examples)) setVoiceExamples(data.examples)
+      })
+      .catch(() => {})
   }, [userId])
 
   const persistUpdate = async (patch: Record<string, unknown>) => {
@@ -152,9 +199,98 @@ export function AssistantSettings({ userId }: { userId: string }) {
     }
   }
 
-  const textModels = modelOptions.filter((m) => !m.isDecisionModel && !/decision/i.test(m.id))
-  const decisionModels = modelOptions.filter((m) => m.isDecisionModel || /decision/i.test(m.id))
+  const hasCap = (m: GeminiModelOption, cap: ModelCapability) => {
+    if (m.capabilities?.length) return m.capabilities.includes(cap)
+    if (cap === "decision") return Boolean(m.isDecisionModel) || /decision/i.test(m.id)
+    if (cap === "embedding") return /embedding/i.test(m.id)
+    if (cap === "transcribe") return /transcribe/i.test(m.id)
+    return !m.isDecisionModel && !/decision|embedding|transcribe/i.test(m.id)
+  }
+
+  const textModels = modelOptions.filter((m) => hasCap(m, "text"))
+  const decisionModels = modelOptions.filter((m) => hasCap(m, "decision"))
+  const embeddingModels = modelOptions.filter((m) => hasCap(m, "embedding"))
+  const transcribeModels = modelOptions.filter((m) => hasCap(m, "transcribe"))
   const selectedModelMeta = modelOptions.find((m) => m.id === aiModel)
+
+  const handleMineVoicePool = async () => {
+    if (miningVoice || !userId) return
+    setMiningVoice(true)
+    setVoiceStatusMsg("")
+    try {
+      const res = await fetch("/api/ai/voice-pool/mine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setVoiceStatusMsg(data?.error || "Failed to mine past DMs")
+      } else {
+        setVoiceStatusMsg(`Scanned ${data.scannedPairs ?? 0} pairs · added ${data.inserted ?? 0} for review`)
+        const listRes = await fetch(`/api/ai/voice-pool?userId=${userId}`)
+        const listData = await listRes.json()
+        if (listRes.ok && Array.isArray(listData?.examples)) setVoiceExamples(listData.examples)
+      }
+    } catch {
+      setVoiceStatusMsg("Network error mining past DMs")
+    } finally {
+      setMiningVoice(false)
+    }
+  }
+
+  const handleAddVoiceExample = async () => {
+    if (addingVoiceEx || !newExCustomer.trim() || !newExOwner.trim()) return
+    setAddingVoiceEx(true)
+    setVoiceStatusMsg("")
+    try {
+      const res = await fetch("/api/ai/voice-pool", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          customer_message: newExCustomer.trim(),
+          owner_reply: newExOwner.trim(),
+          intent_category: newExIntent,
+          lang: newExLang,
+          is_active: true,
+        }),
+      })
+      const data = await res.json()
+      if (res.ok && data?.example) {
+        setVoiceExamples((prev) => [data.example, ...prev])
+        setNewExCustomer("")
+        setNewExOwner("")
+      } else {
+        setVoiceStatusMsg(data?.error || "Failed to add example")
+      }
+    } catch {
+      setVoiceStatusMsg("Network error adding example")
+    } finally {
+      setAddingVoiceEx(false)
+    }
+  }
+
+  const handleToggleVoiceExample = async (item: VoiceExampleItem) => {
+    const nextActive = !item.is_active
+    setVoiceExamples((prev) => prev.map((e) => (e.id === item.id ? { ...e, is_active: nextActive } : e)))
+    await fetch("/api/ai/voice-pool", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, id: item.id, is_active: nextActive }),
+    })
+  }
+
+  const handleDeleteVoiceExample = async (id: string) => {
+    setVoiceExamples((prev) => prev.filter((e) => e.id !== id))
+    await fetch(`/api/ai/voice-pool?userId=${userId}&id=${id}`, { method: "DELETE" })
+  }
+
+  const filteredVoiceExamples = voiceExamples.filter((e) => {
+    if (voiceFilter === "active") return e.is_active
+    if (voiceFilter === "pending") return !e.is_active
+    return true
+  })
 
   const handleSaveAll = async () => {
     if (saving) return
@@ -164,6 +300,12 @@ export function AssistantSettings({ userId }: { userId: string }) {
       ai_decision_model: aiDecisionModel,
       ai_fallback_model: aiFallbackModel,
       ai_shadow_model: aiShadowModel,
+      ai_summary_model: aiSummaryModel,
+      ai_tone_gate_model: aiToneGateModel,
+      ai_embedding_model: aiEmbeddingModel,
+      ai_curation_model: aiCurationModel,
+      ai_escalation_draft_model: aiEscalationDraftModel,
+      ai_transcribe_model: aiTranscribeModel,
       ai_voice_notes: voiceNotes,
       ai_cold_dm_enabled: coldDmEnabled,
       ai_delay_min_sec: delayMin,
@@ -412,6 +554,140 @@ export function AssistantSettings({ userId }: { userId: string }) {
             </p>
           </div>
         </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-border/60">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Tone Gate (Pre-Send)</label>
+            <select
+              value={aiToneGateModel}
+              onChange={(e) => setAiToneGateModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off</option>
+              {aiToneGateModel && !decisionModels.some((m) => m.id === aiToneGateModel) && (
+                <option value={aiToneGateModel}>{aiToneGateModel} (Saved)</option>
+              )}
+              {decisionModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Catches cheesy laughs or pushy pitching before sending.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Lead Summary Model</label>
+            <select
+              value={aiSummaryModel}
+              onChange={(e) => setAiSummaryModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off</option>
+              {aiSummaryModel && !textModels.some((m) => m.id === aiSummaryModel) && (
+                <option value={aiSummaryModel}>{aiSummaryModel} (Saved)</option>
+              )}
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Compresses older messages into 1–2 line memory (e.g. Gemma 4 31B).
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Voice Pool Embedding</label>
+            <select
+              value={aiEmbeddingModel}
+              onChange={(e) => setAiEmbeddingModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off</option>
+              {aiEmbeddingModel && !embeddingModels.some((m) => m.id === aiEmbeddingModel) && (
+                <option value={aiEmbeddingModel}>{aiEmbeddingModel} (Saved)</option>
+              )}
+              {embeddingModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Matches incoming DMs to your closest real replies.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Voice Pool Curation</label>
+            <select
+              value={aiCurationModel}
+              onChange={(e) => setAiCurationModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Use Primary Model</option>
+              {aiCurationModel && !textModels.some((m) => m.id === aiCurationModel) && (
+                <option value={aiCurationModel}>{aiCurationModel} (Saved)</option>
+              )}
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Model used when mining past DMs into the Voice Pool.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Escalation Draft Co-Pilot</label>
+            <select
+              value={aiEscalationDraftModel}
+              onChange={(e) => setAiEscalationDraftModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off</option>
+              {aiEscalationDraftModel && !textModels.some((m) => m.id === aiEscalationDraftModel) && (
+                <option value={aiEscalationDraftModel}>{aiEscalationDraftModel} (Saved)</option>
+              )}
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Writes suggested replies in Inbox for escalated leads.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Voice Note Transcribe</label>
+            <select
+              value={aiTranscribeModel}
+              onChange={(e) => setAiTranscribeModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off</option>
+              {aiTranscribeModel && !transcribeModels.some((m) => m.id === aiTranscribeModel) && (
+                <option value={aiTranscribeModel}>{aiTranscribeModel} (Saved)</option>
+              )}
+              {transcribeModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Transcribes incoming IG audio voice notes automatically.
+            </p>
+          </div>
+        </div>
       </section>
 
       {/* Card 3: Talkativeness & Gemini Quota Guard */}
@@ -552,6 +828,141 @@ export function AssistantSettings({ userId }: { userId: string }) {
             className="w-full bg-background border border-border rounded-lg px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground resize-none focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </label>
+      </section>
+
+      {/* Card 5: Real Voice Data Pool */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-foreground" />
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Real Voice Data Pool</h2>
+              <p className="text-xs text-muted-foreground">
+                Real Q→A examples from your DMs. Top 3 closest matches are injected per reply when Embedding is enabled.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleMineVoicePool()}
+            disabled={miningVoice}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+          >
+            {miningVoice ? <Spinner size="sm" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <span>{miningVoice ? "Mining past DMs…" : "Mine from My Past DMs"}</span>
+          </button>
+        </div>
+
+        {voiceStatusMsg && <p className="text-xs text-muted-foreground">{voiceStatusMsg}</p>}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-lg border border-border/70 bg-background/50 p-3.5">
+          <input
+            type="text"
+            value={newExCustomer}
+            onChange={(e) => setNewExCustomer(e.target.value)}
+            placeholder="Customer says (e.g. price kohomada?)"
+            className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+          />
+          <input
+            type="text"
+            value={newExOwner}
+            onChange={(e) => setNewExOwner(e.target.value)}
+            placeholder="Your ideal reply"
+            className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+          />
+          <div className="flex items-center gap-2">
+            <select
+              value={newExIntent}
+              onChange={(e) => setNewExIntent(e.target.value)}
+              className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+            >
+              <option value="business_reply">business_reply</option>
+              <option value="casual_chat">casual_chat</option>
+              <option value="pricing">pricing</option>
+              <option value="pushback">pushback</option>
+              <option value="link_help">link_help</option>
+            </select>
+            <select
+              value={newExLang}
+              onChange={(e) => setNewExLang(e.target.value as "singlish" | "en")}
+              className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+            >
+              <option value="singlish">singlish</option>
+              <option value="en">en</option>
+            </select>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleAddVoiceExample()}
+              disabled={addingVoiceEx || !newExCustomer.trim() || !newExOwner.trim()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 text-xs font-medium text-secondary-foreground disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{addingVoiceEx ? "Adding…" : "Add Example"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            {(["all", "active", "pending"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setVoiceFilter(tab)}
+                className={`rounded-md px-2.5 py-1 capitalize ${
+                  voiceFilter === tab ? "bg-primary/15 text-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab} ({tab === "all" ? voiceExamples.length : tab === "active" ? voiceExamples.filter((e) => e.is_active).length : voiceExamples.filter((e) => !e.is_active).length})
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredVoiceExamples.length > 0 ? (
+          <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+            {filteredVoiceExamples.map((ex) => (
+              <div key={ex.id} className="rounded-lg border border-border/70 bg-background p-3 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    {ex.intent_category} · {ex.lang} · {ex.source}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleVoiceExample(ex)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        ex.is_active ? "bg-emerald-500/15 text-emerald-500" : "bg-amber-500/15 text-amber-500"
+                      }`}
+                    >
+                      {ex.is_active ? "Active" : "Pending Review"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteVoiceExample(ex.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label="Delete example"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-muted-foreground">
+                  <strong className="text-foreground">Customer:</strong> {ex.customer_message}
+                </p>
+                <p className="text-foreground">
+                  <strong>You:</strong> {ex.owner_reply}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground py-2">
+            No voice examples in this view yet. Add one above or click &ldquo;Mine from My Past DMs&rdquo;.
+          </p>
+        )}
       </section>
 
       <div className="flex items-center justify-end gap-3">

@@ -3,7 +3,9 @@ import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 import { decryptApiKey } from "@/lib/secret-crypto"
 
-const EXCLUDED_MODEL_RE = /(embedding|imagen|veo|lyria|tts|transcribe|live|genie|banana|aqa|bisect)/i
+const EXCLUDED_MODEL_RE = /(imagen|veo|lyria|tts|live|genie|banana|aqa|bisect)/i
+
+type ModelCapability = "text" | "decision" | "embedding" | "transcribe"
 
 export async function GET(request: NextRequest) {
   const sessionUserId = await resolveAuthenticatedUserId(request)
@@ -48,20 +50,30 @@ export async function GET(request: NextRequest) {
           methods.includes("generateContent") ||
           methods.includes("createInteraction") ||
           methods.includes("createDecision") ||
-          /decision/i.test(name) ||
+          methods.includes("embedContent") ||
+          /decision|embedding|transcribe/i.test(name) ||
           methods.length === 0
         )
       })
       .map((m) => {
         const id = String(m.name || "").replace(/^models\//, "")
         const methods: string[] = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : []
+        const isDecisionModel = methods.includes("createDecision") || /decision/i.test(id)
+        const isEmbeddingModel = methods.includes("embedContent") || /embedding/i.test(id)
+        const isTranscribeModel = /transcribe/i.test(id)
+        const capabilities: ModelCapability[] = []
+        if (isDecisionModel) capabilities.push("decision")
+        if (isEmbeddingModel) capabilities.push("embedding")
+        if (isTranscribeModel) capabilities.push("transcribe")
+        if (!isDecisionModel && !isEmbeddingModel && !isTranscribeModel) capabilities.push("text")
         return {
           id,
           displayName: String(m.displayName || m.name || "").replace(/^models\//, ""),
           description: String(m.description || "").slice(0, 160),
           inputTokenLimit: Number(m.inputTokenLimit || 0),
           outputTokenLimit: Number(m.outputTokenLimit || 0),
-          isDecisionModel: methods.includes("createDecision") || /decision/i.test(id),
+          isDecisionModel,
+          capabilities,
         }
       })
       .sort((a, b) => b.id.localeCompare(a.id))

@@ -3,6 +3,8 @@ import { generateStructuredAIReply, type ActiveRuleSummary, type AiHistoryTurn }
 import { computeEffectiveTalkativeness, formatBusinessProfile, getPacificDateString, normalizePlaybook } from "./ai-playbooks"
 import { appendRefParam, createTrackedLink, injectTrackedLinks } from "./link-tracking"
 import { sendCardDM, sendSenderAction, sendTextDM } from "./instagram-api"
+import { updateRollingLeadSummary } from "./ai-lead-summary"
+import { retrieveVoiceExamples } from "./ai-voice-pool"
 import { normalizeMessageId } from "./message-id"
 import { decryptApiKey } from "./secret-crypto"
 import type { DelayedAiDmPayload } from "./qstash"
@@ -61,12 +63,12 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   const [{ data: conv }, { data: user }] = await Promise.all([
     supabase
       .from("conversations")
-      .select("id, recipient_id, recipient_username, platform, active_automation_id, ai_playbook_status, ai_paused_until, ai_last_trigger_mid")
+      .select("id, recipient_id, recipient_username, platform, active_automation_id, ai_playbook_status, ai_paused_until, ai_last_trigger_mid, ai_lead_summary")
       .eq("id", payload.conversationId)
       .maybeSingle(),
     supabase
       .from("users")
-      .select("id, username, access_token, business_account_id, groq_api_key, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_context, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url, groq_auto_reply_enabled")
+      .select("id, username, access_token, business_account_id, groq_api_key, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_summary_model, ai_tone_gate_model, ai_embedding_model, ai_context, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url, groq_auto_reply_enabled")
       .eq("id", payload.userId)
       .maybeSingle(),
   ])
@@ -174,18 +176,36 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
       ? user.ai_shadow_model.trim()
       : user.ai_model
 
+  const mergedTurns = mergeBurstTurns(chronological)
+  const decryptedKey = decryptApiKey(user.groq_api_key)
+  const voiceExamples = user.ai_embedding_model?.trim()
+    ? await retrieveVoiceExamples(supabase, {
+        userId: user.id,
+        apiKey: decryptedKey,
+        embeddingModel: user.ai_embedding_model,
+        queryText: latest.content,
+        limit: 3,
+      })
+    : []
+
   const aiResult = await generateStructuredAIReply({
-    apiKey: decryptApiKey(user.groq_api_key),
+    apiKey: decryptedKey,
     model: activeTextModel,
     decisionModel: user.ai_decision_model,
     fallbackModel: user.ai_fallback_model,
+    toneGateModel: user.ai_tone_gate_model,
     ownerName: user.username,
     businessWhatsapp: user.ai_business_whatsapp,
     businessEmail: user.ai_business_email,
     diagnosticUrl: user.ai_diagnostic_url,
     businessProfileRaw: formatBusinessProfile(user.ai_context),
     voiceNotes: user.ai_voice_notes,
-    history: mergeBurstTurns(chronological),
+    leadSummary: conv.ai_lead_summary,
+    intent: payload.intent,
+    needsRuleLookup: payload.needsRuleLookup,
+    needsContactOrLink: payload.needsContactOrLink,
+    voiceExamples,
+    history: mergedTurns,
     talkativenessLevel: quota.effectiveLevel as 1 | 2 | 3,
     activePlaybook,
     activePlaybookName: activeRule?.name,
@@ -371,6 +391,17 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
       data: { conversationId: conv.id, recipient: conv.recipient_username, lang: aiResult.lang, tokensUsed: aiResult.tokensUsed, reason: aiResult.reason, messageId: sendResult.id || null },
     }),
   ])
+
+  if (user.ai_summary_model?.trim()) {
+    await updateRollingLeadSummary({
+      supabase,
+      conversationId: conv.id,
+      apiKey: decryptedKey,
+      summaryModel: user.ai_summary_model,
+      previousSummary: conv.ai_lead_summary,
+      recentTurns: [...mergedTurns, { role: "assistant", content: finalReply }],
+    })
+  }
 
   return { status: "sent", detail: aiResult.reason }
 }

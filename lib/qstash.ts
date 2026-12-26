@@ -6,6 +6,9 @@ export interface DelayedAiDmPayload {
   triggerMid: string
   platform: "ig" | "fb"
   recipientId: string
+  intent?: "business_reply" | "casual_chat"
+  needsRuleLookup?: boolean
+  needsContactOrLink?: boolean
 }
 
 export function computeHumanDelaySeconds(minSec = 15, maxSec = 25): number {
