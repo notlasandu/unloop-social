@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai"
+import type { AiScoringConfig } from "./ai-scoring-config"
 
 export type IncomingDmRoute = "business_reply" | "casual_chat" | "escalate" | "ignore"
 
@@ -6,6 +7,8 @@ export interface IncomingDmDecisionResult {
   route: IncomingDmRoute
   needsRuleLookup: boolean
   needsContactOrLink: boolean
+  potentialScore: number | null
+  heatScore: number | null
   confidence: number
   tokensUsed: number
 }
@@ -31,11 +34,15 @@ export async function evaluateIncomingDmDecision(params: {
   incomingMessage: string
   leadSummary?: string | null
   recentHistory?: string | null
+  diagnosticSummary?: string | null
+  scoringConfig?: AiScoringConfig | null
 }): Promise<IncomingDmDecisionResult> {
   const failClosedEscalate: IncomingDmDecisionResult = {
     route: "escalate",
     needsRuleLookup: false,
     needsContactOrLink: false,
+    potentialScore: null,
+    heatScore: null,
     confidence: 0,
     tokensUsed: 0,
   }
@@ -43,11 +50,12 @@ export async function evaluateIncomingDmDecision(params: {
   const ai = new GoogleGenAI({ apiKey: params.apiKey })
   const inputParts: string[] = []
   if (params.leadSummary?.trim()) inputParts.push(`LEAD SUMMARY:\n${params.leadSummary.trim()}`)
+  if (params.diagnosticSummary?.trim()) inputParts.push(`DIAGNOSTIC FORM:\n${params.diagnosticSummary.trim()}`)
   if (params.recentHistory?.trim()) inputParts.push(`RECENT TURNS:\n${params.recentHistory.trim()}`)
   inputParts.push(`NEW CUSTOMER DM:\n${params.incomingMessage.trim()}`)
   const input = inputParts.join("\n\n")
 
-  const questions = {
+  const questions: Record<string, any> = {
     route: {
       type: "choice" as const,
       instructions:
@@ -83,6 +91,21 @@ export async function evaluateIncomingDmDecision(params: {
     },
   }
 
+  if (params.scoringConfig?.enabled) {
+    questions.potential = {
+      type: "score" as const,
+      instructions:
+        "Score the lead's commercial potential / fit as a client (index 0 = score 1, index 4 = score 5) using the rubric.",
+      criteria: params.scoringConfig.potentialCriteria,
+    }
+    questions.heat = {
+      type: "score" as const,
+      instructions:
+        "Score the lead's current buying heat / readiness to take action right now (index 0 = score 1, index 4 = score 5) using the rubric.",
+      criteria: params.scoringConfig.heatCriteria,
+    }
+  }
+
   const runWithModel = async (modelId: string) =>
     ai.decisions.create({
       api_version: "v1beta",
@@ -111,6 +134,8 @@ export async function evaluateIncomingDmDecision(params: {
   const routeAns = res.answers?.route
   const ruleAns = res.answers?.needs_rule_lookup
   const linkAns = res.answers?.needs_contact_or_link
+  const potentialAns = res.answers?.potential
+  const heatAns = res.answers?.heat
   const tokensUsed = res.usage?.total_tokens ?? 0
 
   let route: IncomingDmRoute = "business_reply"
@@ -126,10 +151,21 @@ export async function evaluateIncomingDmDecision(params: {
     }
   }
 
+  const potentialScore =
+    potentialAns?.type === "score"
+      ? Math.min(5, Math.max(1, Math.round(potentialAns.score + 1)))
+      : null
+  const heatScore =
+    heatAns?.type === "score"
+      ? Math.min(5, Math.max(1, Math.round(heatAns.score + 1)))
+      : null
+
   return {
     route,
     needsRuleLookup: ruleAns?.type === "choice" ? ruleAns.choice === "yes" : true,
     needsContactOrLink: linkAns?.type === "choice" ? linkAns.choice === "yes" : true,
+    potentialScore,
+    heatScore,
     confidence,
     tokensUsed,
   }

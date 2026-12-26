@@ -2,9 +2,8 @@ import { GoogleGenAI } from "@google/genai"
 import { retrieveVoiceExamples } from "./ai-voice-pool"
 
 /**
- * Generates a high-reasoning suggested reply for an escalated conversation
- * and stores it in conversations.ai_draft_reply for the human owner to review
- * in /dashboard/inbox (never auto-sent, never marks DM seen).
+ * Generates a high-reasoning suggested reply for a conversation (either automatically
+ * on escalation or on-demand from the Inbox composer's "Suggest AI Reply" button).
  */
 export async function generateEscalationDraft(params: {
   supabase: any
@@ -12,14 +11,18 @@ export async function generateEscalationDraft(params: {
   userId: number
   apiKey: string | null | undefined
   draftModel: string | null | undefined
+  fallbackModel?: string | null
   embeddingModel?: string | null
   ownerName?: string | null
   leadSummary?: string | null
+  diagnosticData?: Record<string, any> | null
   incomingMessage: string
+  hint?: string | null
+  persistToConv?: boolean
 }): Promise<string | null> {
-  const model = params.draftModel?.trim()
+  const model = params.draftModel?.trim() || "gemini-3.5-flash-lite"
   const key = params.apiKey || process.env.GEMINI_API_KEY
-  if (!model || !key || !params.incomingMessage.trim()) return null
+  if (!key) return null
 
   try {
     const [{ data: recentMsgs }, voiceExamples] = await Promise.all([
@@ -28,8 +31,8 @@ export async function generateEscalationDraft(params: {
         .select("sender_type, content")
         .eq("conversation_id", params.conversationId)
         .order("created_at", { ascending: false })
-        .limit(5),
-      params.embeddingModel?.trim()
+        .limit(6),
+      params.embeddingModel?.trim() && params.incomingMessage.trim()
         ? retrieveVoiceExamples(params.supabase, {
             userId: params.userId,
             apiKey: key,
@@ -47,13 +50,19 @@ export async function generateEscalationDraft(params: {
       .join("\n")
 
     const examplesBlock = voiceExamples.length
-      ? `VOICE REFERENCE:\n${voiceExamples.map((e) => `- "${e.customer_message}" -> "${e.owner_reply}"`).join("\n")}`
+      ? `VOICE REFERENCE (MATCH THIS TONE):\n${voiceExamples.map((e) => `- "${e.customer_message}" -> "${e.owner_reply}"`).join("\n")}`
+      : ""
+
+    const diagBlock = params.diagnosticData && Object.keys(params.diagnosticData).length > 0
+      ? `DIAGNOSTIC FORM SUBMITTED:\n${JSON.stringify(params.diagnosticData).slice(0, 400)}`
       : ""
 
     const prompt = [
-      `Draft a composed, helpful reply for ${params.ownerName || "the founder"} to send to an escalated Instagram/Facebook DM.`,
-      "Write plain text only (no JSON, no markdown, no laughs, no street slang). Match the customer's language (Romanized Singlish or English).",
+      `Draft a composed, helpful DM reply for ${params.ownerName || "the founder"} to review and send in their inbox.`,
+      "Write plain text only (no JSON, no markdown, no laughs like 'haha'/'hehe', no street slang). Match the customer's language (Romanized Singlish or English).",
+      params.hint?.trim() ? `OWNER'S ROUGH NOTE TO EXPAND:\n${params.hint.trim()}` : "",
       params.leadSummary?.trim() ? `LEAD SUMMARY:\n${params.leadSummary.trim()}` : "",
+      diagBlock,
       examplesBlock,
       `RECENT CONVERSATION:\n${historyText}`,
       "DRAFT REPLY:",
@@ -61,21 +70,36 @@ export async function generateEscalationDraft(params: {
       .filter(Boolean)
       .join("\n\n")
 
-    const ai = new GoogleGenAI({ apiKey: key })
-    const interaction = await ai.interactions.create({
-      model,
-      input: prompt,
-      generation_config: { temperature: 0.3, max_output_tokens: 220 },
-      store: false,
-    })
+    const ai = new GoogleGenAI({ apiKey: key, httpOptions: { timeout: 20000 } })
+    const callDraft = (targetModel: string) =>
+      ai.interactions.create({
+        model: targetModel,
+        input: prompt,
+        generation_config: { temperature: 0.25, max_output_tokens: 240 },
+        store: false,
+      })
+
+    let interaction
+    try {
+      interaction = await callDraft(model)
+    } catch (err: any) {
+      const fb = params.fallbackModel?.trim()
+      if (fb && fb !== model) {
+        interaction = await callDraft(fb)
+      } else {
+        throw err
+      }
+    }
 
     const draft = interaction.output_text?.trim()
     if (!draft) return null
 
-    await params.supabase
-      .from("conversations")
-      .update({ ai_draft_reply: draft, updated_at: new Date().toISOString() })
-      .eq("id", params.conversationId)
+    if (params.persistToConv !== false) {
+      await params.supabase
+        .from("conversations")
+        .update({ ai_draft_reply: draft, updated_at: new Date().toISOString() })
+        .eq("id", params.conversationId)
+    }
 
     return draft
   } catch (err: any) {

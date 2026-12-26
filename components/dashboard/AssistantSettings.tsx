@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Brain, Check, Database, KeyRound, MessageSquare, Plus, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react"
+import { Brain, Check, Copy, Database, Flame, KeyRound, MessageSquare, Plus, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
+import { DEFAULT_SCORING_CONFIG, normalizeScoringConfig, type AiScoringConfig } from "@/lib/ai-scoring-config"
 
 type AiMode = "off" | "shadow" | "live"
 type ModelCapability = "text" | "decision" | "embedding" | "transcribe"
@@ -78,6 +79,10 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [aiCurationModel, setAiCurationModel] = useState("")
   const [aiEscalationDraftModel, setAiEscalationDraftModel] = useState("")
   const [aiTranscribeModel, setAiTranscribeModel] = useState("")
+  const [scoringConfig, setScoringConfig] = useState<AiScoringConfig>(DEFAULT_SCORING_CONFIG)
+  const [intakeSecret, setIntakeSecret] = useState("")
+  const [showRubrics, setShowRubrics] = useState(false)
+  const [copiedKey, setCopiedKey] = useState<"" | "url" | "secret">("")
   const [modelOptions, setModelOptions] = useState<GeminiModelOption[]>(DEFAULT_GEMINI_MODELS)
 
   const [voiceExamples, setVoiceExamples] = useState<VoiceExampleItem[]>([])
@@ -118,6 +123,8 @@ export function AssistantSettings({ userId }: { userId: string }) {
     setAiCurationModel(data.ai_curation_model ?? "")
     setAiEscalationDraftModel(data.ai_escalation_draft_model ?? "")
     setAiTranscribeModel(data.ai_transcribe_model ?? "")
+    if (data.ai_scoring_config) setScoringConfig(normalizeScoringConfig(data.ai_scoring_config))
+    if (typeof data.ai_intake_webhook_secret === "string") setIntakeSecret(data.ai_intake_webhook_secret)
     setVoiceNotes(data.ai_voice_notes ?? "")
     setColdDmEnabled(data.ai_cold_dm_enabled ?? true)
     setDelayMin(data.ai_delay_min_sec ?? 15)
@@ -311,6 +318,7 @@ export function AssistantSettings({ userId }: { userId: string }) {
       ai_curation_model: aiCurationModel,
       ai_escalation_draft_model: aiEscalationDraftModel,
       ai_transcribe_model: aiTranscribeModel,
+      ai_scoring_config: scoringConfig,
       ai_voice_notes: voiceNotes,
       ai_cold_dm_enabled: coldDmEnabled,
       ai_delay_min_sec: delayMin,
@@ -833,6 +841,252 @@ export function AssistantSettings({ userId }: { userId: string }) {
             className="w-full bg-background border border-border rounded-lg px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground resize-none focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </label>
+      </section>
+
+      {/* Card 4.5: Lead Scoring, Routing Rules & Diagnostic Sync */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex items-center gap-2">
+            <Flame className="w-4 h-4 text-amber-500" />
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Lead Scoring, Routing Rules &amp; Diagnostic Sync</h2>
+              <p className="text-xs text-muted-foreground">
+                Zero-output-token 1–5 Potential &amp; Heat scoring via Decision Pre-Router, plus live Diagnostic Form sync.
+              </p>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scoringConfig.enabled}
+              onChange={(e) => setScoringConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+              className="rounded border-border"
+            />
+            <span>Enable 2-Axis Scoring</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">Non-Lead Max Fit (1–5)</span>
+            <input
+              type="number"
+              min={0}
+              max={3}
+              value={scoringConfig.nonLeadMaxPotential}
+              onChange={(e) => setScoringConfig((p) => ({ ...p, nonLeadMaxPotential: Number(e.target.value) }))}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+            <span className="block text-[10px] text-muted-foreground">Peers/competitors at or below this get dead-end close.</span>
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">Max Non-Lead Replies</span>
+            <input
+              type="number"
+              min={0}
+              max={5}
+              value={scoringConfig.maxNonLeadReplies}
+              onChange={(e) => setScoringConfig((p) => ({ ...p, maxNonLeadReplies: Number(e.target.value) }))}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+            <span className="block text-[10px] text-muted-foreground">Auto-ignores unseen after this many replies.</span>
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">Self-Serve Fit Range</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={1}
+                max={5}
+                value={scoringConfig.selfServeMinPotential}
+                onChange={(e) => setScoringConfig((p) => ({ ...p, selfServeMinPotential: Number(e.target.value) }))}
+                className="w-full bg-background border border-border rounded-lg px-2.5 py-2 text-xs text-foreground"
+              />
+              <span className="text-xs text-muted-foreground">–</span>
+              <input
+                type="number"
+                min={1}
+                max={5}
+                value={scoringConfig.selfServeMaxPotential}
+                onChange={(e) => setScoringConfig((p) => ({ ...p, selfServeMaxPotential: Number(e.target.value) }))}
+                className="w-full bg-background border border-border rounded-lg px-2.5 py-2 text-xs text-foreground"
+              />
+            </div>
+            <span className="block text-[10px] text-muted-foreground">At Heat ≥ {scoringConfig.selfServeMinHeat}, sends Diagnostic URL.</span>
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">Self-Serve Min Heat</span>
+            <input
+              type="number"
+              min={1}
+              max={5}
+              value={scoringConfig.selfServeMinHeat}
+              onChange={(e) => setScoringConfig((p) => ({ ...p, selfServeMinHeat: Number(e.target.value) }))}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+            <span className="block text-[10px] text-muted-foreground">Solo leads prove intent via form first.</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/60">
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">VIP Min Fit (1–5)</span>
+            <input
+              type="number"
+              min={2}
+              max={5}
+              value={scoringConfig.vipMinPotential}
+              onChange={(e) => setScoringConfig((p) => ({ ...p, vipMinPotential: Number(e.target.value) }))}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">VIP Min Heat (1–5)</span>
+            <input
+              type="number"
+              min={1}
+              max={5}
+              value={scoringConfig.vipMinHeat}
+              onChange={(e) => setScoringConfig((p) => ({ ...p, vipMinHeat: Number(e.target.value) }))}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-foreground">VIP Action</span>
+            <select
+              value={scoringConfig.vipAction}
+              onChange={(e) =>
+                setScoringConfig((p) => ({
+                  ...p,
+                  vipAction: e.target.value as AiScoringConfig["vipAction"],
+                }))
+              }
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            >
+              <option value="priority_call_pitch">Pitch 15m Call (AI + 🔥 VIP badge)</option>
+              <option value="escalate_with_draft">Auto-Escalate Unseen + Draft</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="pt-2 border-t border-border/60 space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowRubrics((v) => !v)}
+            className="text-xs font-medium text-muted-foreground hover:text-foreground underline"
+          >
+            {showRubrics ? "Hide 1–5 Scoring Rubrics" : "Edit 1–5 Potential & Heat Rubrics"}
+          </button>
+
+          {showRubrics && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-foreground">Potential / Fit Criteria (1 → 5)</p>
+                {scoringConfig.potentialCriteria.map((text, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <span className="text-[11px] font-mono text-muted-foreground pt-2 w-4">{idx + 1}.</span>
+                    <input
+                      type="text"
+                      value={text}
+                      onChange={(e) => {
+                        const next = [...scoringConfig.potentialCriteria] as AiScoringConfig["potentialCriteria"]
+                        next[idx] = e.target.value
+                        setScoringConfig((p) => ({ ...p, potentialCriteria: next }))
+                      }}
+                      className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-foreground">Heat / Convertibility Criteria (1 → 5)</p>
+                {scoringConfig.heatCriteria.map((text, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <span className="text-[11px] font-mono text-muted-foreground pt-2 w-4">{idx + 1}.</span>
+                    <input
+                      type="text"
+                      value={text}
+                      onChange={(e) => {
+                        const next = [...scoringConfig.heatCriteria] as AiScoringConfig["heatCriteria"]
+                        next[idx] = e.target.value
+                        setScoringConfig((p) => ({ ...p, heatCriteria: next }))
+                      }}
+                      className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-border/70 bg-background/50 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-foreground">Diagnostic Form Sync Webhook</span>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await fetch("/api/groq/auto-reply", {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ userId, rotate_intake_secret: true }),
+                })
+                const data = await res.json().catch(() => ({}))
+                if (data?.ai_intake_webhook_secret) setIntakeSecret(data.ai_intake_webhook_secret)
+              }}
+              className="text-[11px] text-muted-foreground hover:text-foreground underline"
+            >
+              Rotate secret
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                readOnly
+                value={typeof window !== "undefined" ? `${window.location.origin}/api/webhooks/lead-intake` : "/api/webhooks/lead-intake"}
+                className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const u = `${window.location.origin}/api/webhooks/lead-intake`
+                  void navigator.clipboard.writeText(u)
+                  setCopiedKey("url")
+                  setTimeout(() => setCopiedKey(""), 1500)
+                }}
+                className="shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-[11px] hover:bg-muted inline-flex items-center gap-1"
+              >
+                {copiedKey === "url" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>URL</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                readOnly
+                value={intakeSecret || "Generating…"}
+                className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!intakeSecret) return
+                  void navigator.clipboard.writeText(intakeSecret)
+                  setCopiedKey("secret")
+                  setTimeout(() => setCopiedKey(""), 1500)
+                }}
+                className="shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-[11px] hover:bg-muted inline-flex items-center gap-1"
+              >
+                {copiedKey === "secret" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>Secret</span>
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Set <code className="font-mono">UNLOOP_SOCIAL_URL</code> and <code className="font-mono">UNLOOP_LEAD_WEBHOOK_SECRET</code> in <code className="font-mono">copium-builder</code> to sync diagnostic form &amp; booking completions live via <code className="font-mono">?ref=</code>.
+          </p>
+        </div>
       </section>
 
       {/* Card 5: Real Voice Data Pool */}

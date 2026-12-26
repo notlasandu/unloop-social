@@ -1,12 +1,19 @@
 import { Client } from "@upstash/qstash"
 
+export type AiDmIntent =
+  | "business_reply"
+  | "casual_chat"
+  | "peer_close"
+  | "self_serve_diagnostic"
+  | "vip_book_call"
+
 export interface DelayedAiDmPayload {
   conversationId: string
   userId: number
   triggerMid: string
   platform: "ig" | "fb"
   recipientId: string
-  intent?: "business_reply" | "casual_chat"
+  intent?: AiDmIntent
   needsRuleLookup?: boolean
   needsContactOrLink?: boolean
 }

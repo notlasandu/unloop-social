@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   X,
   Paperclip,
+  Sparkles,
 } from "lucide-react"
 import { toast } from "sonner"
 import { SectionLoader } from "@/components/ui/unloop-loader"
@@ -62,6 +63,8 @@ export function ChatWindow({
   const [oldestCursor, setOldestCursor] = useState<string | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [aiUpdating, setAiUpdating] = useState(false)
+  const [suggestingReply, setSuggestingReply] = useState(false)
+  const [showLeadIntel, setShowLeadIntel] = useState(false)
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -314,6 +317,29 @@ export function ChatWindow({
     )
   }
 
+  const handleSuggestReply = async () => {
+    if (!conversationId || suggestingReply) return
+    setSuggestingReply(true)
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversationId}/ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hint: inputText.trim() || undefined }),
+      })
+      const data = await res.json()
+      if (res.ok && data?.draft) {
+        setInputText(data.draft)
+        setTimeout(() => textareaRef.current?.focus(), 0)
+      } else {
+        toast.error(data?.error || "Could not generate suggested reply")
+      }
+    } catch {
+      toast.error("Network error generating suggested reply")
+    } finally {
+      setSuggestingReply(false)
+    }
+  }
+
   const isMessageFromMe = (msg: Message) =>
     msg.sender_type
       ? msg.sender_type !== "contact"
@@ -405,6 +431,71 @@ export function ChatWindow({
           <p className="leading-snug">
             <span className="font-semibold">Escalated to you:</span> {conversation.ai_escalation_reason}
           </p>
+        </div>
+      )}
+
+      {/* Lead Scoring & Diagnostic Intelligence Strip */}
+      {(typeof conversation?.ai_potential_score === "number" ||
+        Boolean(conversation?.ai_lead_summary) ||
+        Boolean(conversation?.ai_diagnostic_data)) && (
+        <div className="px-4 py-2 bg-muted/40 border-b border-border text-xs shrink-0 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {typeof conversation?.ai_potential_score === "number" && (
+                <span className="rounded-full bg-background border border-border px-2 py-0.5 text-[11px] font-medium text-foreground">
+                  Fit {conversation.ai_potential_score}/5
+                </span>
+              )}
+              {typeof conversation?.ai_heat_score === "number" && (
+                <span className="rounded-full bg-background border border-border px-2 py-0.5 text-[11px] font-medium text-foreground">
+                  🔥 Heat {conversation.ai_heat_score}/5
+                </span>
+              )}
+              {conversation?.ai_diagnostic_data?.source === "booking_confirmed" ? (
+                <span className="rounded-full bg-emerald-500/15 text-emerald-500 px-2 py-0.5 text-[11px] font-semibold">
+                  📅 Call Booked
+                </span>
+              ) : conversation?.ai_diagnostic_data ? (
+                <span className="rounded-full bg-sky-500/15 text-sky-400 px-2 py-0.5 text-[11px] font-semibold">
+                  📋 Diagnostic Synced
+                </span>
+              ) : null}
+            </div>
+            {(conversation?.ai_lead_summary || conversation?.ai_diagnostic_data) && (
+              <button
+                type="button"
+                onClick={() => setShowLeadIntel((v) => !v)}
+                className="text-[11px] text-muted-foreground hover:text-foreground underline"
+              >
+                {showLeadIntel ? "Hide details" : "Lead details"}
+              </button>
+            )}
+          </div>
+          {showLeadIntel && (
+            <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
+              {conversation?.ai_lead_summary && (
+                <p>
+                  <strong className="text-foreground">Summary:</strong> {conversation.ai_lead_summary}
+                </p>
+              )}
+              {conversation?.ai_diagnostic_data && (
+                <p>
+                  <strong className="text-foreground">Form:</strong>{" "}
+                  {[
+                    conversation.ai_diagnostic_data.businessName,
+                    conversation.ai_diagnostic_data.businessModel,
+                    conversation.ai_diagnostic_data.industry,
+                    conversation.ai_diagnostic_data.tier
+                      ? `Tier: ${conversation.ai_diagnostic_data.tier}`
+                      : null,
+                    conversation.ai_diagnostic_data.contactValue,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Submitted"}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -624,6 +715,23 @@ export function ChatWindow({
             )}
           >
             <Zap className="w-5 h-5 md:w-4 md:h-4" aria-hidden="true" />
+          </Button>
+
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            onClick={() => void handleSuggestReply()}
+            disabled={suggestingReply || sending}
+            aria-label="Suggest AI reply"
+            title="Suggest AI reply (or type rough notes first to expand)"
+            className="h-11 w-11 md:h-9 md:w-9 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors shrink-0"
+          >
+            {suggestingReply ? (
+              <Spinner size="sm" />
+            ) : (
+              <Sparkles className="w-5 h-5 md:w-4 md:h-4" aria-hidden="true" />
+            )}
           </Button>
 
           <textarea

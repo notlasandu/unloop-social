@@ -56,7 +56,7 @@ export function ConversationList({
 }: ConversationListProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
-  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you">("all")
+  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you" | "hot">("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -166,10 +166,25 @@ export function ConversationList({
     [conversations],
   )
 
+  const hotCount = useMemo(
+    () =>
+      conversations.filter(
+        (c) =>
+          Boolean(c.ai_diagnostic_data) ||
+          ((c.ai_potential_score ?? 0) >= 3 && (c.ai_heat_score ?? 0) >= 3),
+      ).length,
+    [conversations],
+  )
+
   const filteredConversations = useMemo(() => {
     return conversations.filter((c) => {
       if (platformFilter === "needs_you") {
         if (c.ai_playbook_status !== "escalated" && !c.ai_draft_reply) return false
+      } else if (platformFilter === "hot") {
+        const isHot =
+          Boolean(c.ai_diagnostic_data) ||
+          ((c.ai_potential_score ?? 0) >= 3 && (c.ai_heat_score ?? 0) >= 3)
+        if (!isHot) return false
       } else if (platformFilter !== "all" && c.platform !== platformFilter) {
         return false
       }
@@ -205,7 +220,7 @@ export function ConversationList({
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-          {(["all", "needs_you", "instagram", "facebook"] as const).map((p) => {
+          {(["all", "hot", "needs_you", "instagram", "facebook"] as const).map((p) => {
             const active = platformFilter === p
             return (
               <button
@@ -220,8 +235,26 @@ export function ConversationList({
                 )}
               >
                 <span>
-                  {p === "all" ? "All" : p === "needs_you" ? "Needs You" : p === "instagram" ? "IG" : "FB"}
+                  {p === "all"
+                    ? "All"
+                    : p === "hot"
+                    ? "🔥 Hot"
+                    : p === "needs_you"
+                    ? "Needs You"
+                    : p === "instagram"
+                    ? "IG"
+                    : "FB"}
                 </span>
+                {p === "hot" && hotCount > 0 && (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.2 rounded-full text-[10px] font-bold leading-tight",
+                      active ? "bg-primary-foreground text-primary" : "bg-orange-500/20 text-orange-500"
+                    )}
+                  >
+                    {hotCount}
+                  </span>
+                )}
                 {p === "needs_you" && needsYouCount > 0 && (
                   <span
                     className={cn(
@@ -302,6 +335,31 @@ export function ConversationList({
                       {conv.recipient_username}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {conv.ai_diagnostic_data?.source === "booking_confirmed" ? (
+                        <span className="rounded-full bg-emerald-500/15 text-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold">
+                          📅 Booked
+                        </span>
+                      ) : conv.ai_diagnostic_data ? (
+                        <span className="rounded-full bg-sky-500/15 text-sky-400 px-1.5 py-0.5 text-[10px] font-semibold">
+                          📋 Form
+                        </span>
+                      ) : null}
+                      {typeof conv.ai_potential_score === "number" && typeof conv.ai_heat_score === "number" && (
+                        <span
+                          title={`Fit ${conv.ai_potential_score}/5 · Heat ${conv.ai_heat_score}/5`}
+                          className={cn(
+                            "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                            conv.ai_potential_score >= 4 && conv.ai_heat_score >= 3
+                              ? "bg-orange-500/15 text-orange-400"
+                              : conv.ai_potential_score <= 1
+                              ? "bg-muted text-muted-foreground"
+                              : "bg-muted/80 text-foreground/80",
+                          )}
+                        >
+                          {conv.ai_potential_score >= 4 && conv.ai_heat_score >= 3 ? "🔥 " : ""}
+                          {conv.ai_potential_score}/{conv.ai_heat_score}
+                        </span>
+                      )}
                       {isEscalated && (
                         <span className="rounded-full bg-amber-500/15 text-amber-500 px-2 py-0.5 text-[10px] font-semibold">
                           Needs You

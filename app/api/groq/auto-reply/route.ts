@@ -1,7 +1,9 @@
+import crypto from "crypto"
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 import { computeEffectiveTalkativeness } from "@/lib/ai-playbooks"
+import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
 import { encryptApiKey } from "@/lib/secret-crypto"
 import { invalidateWebhookCache } from "@/lib/webhook-cache"
 
@@ -17,7 +19,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabase
     .from("users")
     .select(
-      "groq_auto_reply_enabled, groq_api_key, ai_base_url, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_summary_model, ai_tone_gate_model, ai_embedding_model, ai_curation_model, ai_escalation_draft_model, ai_transcribe_model, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_delay_min_sec, ai_delay_max_sec, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url",
+      "groq_auto_reply_enabled, groq_api_key, ai_base_url, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_summary_model, ai_tone_gate_model, ai_embedding_model, ai_curation_model, ai_escalation_draft_model, ai_transcribe_model, ai_scoring_config, ai_intake_webhook_secret, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_delay_min_sec, ai_delay_max_sec, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url",
     )
     .eq("id", userId)
     .single()
@@ -37,6 +39,8 @@ export async function GET(request: NextRequest) {
       ai_curation_model: "",
       ai_escalation_draft_model: "",
       ai_transcribe_model: "",
+      ai_scoring_config: normalizeScoringConfig(null),
+      ai_intake_webhook_secret: "",
       ai_voice_notes: "",
       ai_cold_dm_enabled: true,
       ai_delay_min_sec: 15,
@@ -76,6 +80,12 @@ export async function GET(request: NextRequest) {
     quotaExhaustedUntil: data.ai_quota_exhausted_until,
   })
 
+  let intakeSecret = data.ai_intake_webhook_secret || ""
+  if (!intakeSecret) {
+    intakeSecret = crypto.randomBytes(24).toString("hex")
+    await supabase.from("users").update({ ai_intake_webhook_secret: intakeSecret }).eq("id", userId)
+  }
+
   return NextResponse.json({
     enabled: aiMode !== "off",
     ai_mode: aiMode,
@@ -91,6 +101,8 @@ export async function GET(request: NextRequest) {
     ai_curation_model: data.ai_curation_model ?? "",
     ai_escalation_draft_model: data.ai_escalation_draft_model ?? "",
     ai_transcribe_model: data.ai_transcribe_model ?? "",
+    ai_scoring_config: normalizeScoringConfig(data.ai_scoring_config),
+    ai_intake_webhook_secret: intakeSecret,
     ai_voice_notes: data.ai_voice_notes ?? "",
     ai_cold_dm_enabled: data.ai_cold_dm_enabled ?? true,
     ai_delay_min_sec: data.ai_delay_min_sec ?? 15,
@@ -139,6 +151,14 @@ export async function PUT(request: NextRequest) {
   if (typeof body.ai_curation_model === "string") update.ai_curation_model = body.ai_curation_model.trim() || null
   if (typeof body.ai_escalation_draft_model === "string") update.ai_escalation_draft_model = body.ai_escalation_draft_model.trim() || null
   if (typeof body.ai_transcribe_model === "string") update.ai_transcribe_model = body.ai_transcribe_model.trim() || null
+  if (body.ai_scoring_config && typeof body.ai_scoring_config === "object") {
+    update.ai_scoring_config = normalizeScoringConfig(body.ai_scoring_config)
+  }
+  let rotatedSecret: string | undefined
+  if (body.rotate_intake_secret === true) {
+    rotatedSecret = crypto.randomBytes(24).toString("hex")
+    update.ai_intake_webhook_secret = rotatedSecret
+  }
   if (typeof body.ai_voice_notes === "string") update.ai_voice_notes = body.ai_voice_notes
   if (typeof body.ai_cold_dm_enabled === "boolean") update.ai_cold_dm_enabled = body.ai_cold_dm_enabled
   if (typeof body.ai_delay_min_sec === "number") update.ai_delay_min_sec = Math.max(5, Math.min(60, Math.round(body.ai_delay_min_sec)))
@@ -157,5 +177,5 @@ export async function PUT(request: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   invalidateWebhookCache(userId)
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, ...(rotatedSecret ? { ai_intake_webhook_secret: rotatedSecret } : {}) })
 }

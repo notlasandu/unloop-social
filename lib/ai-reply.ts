@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai"
 import { evaluateDraftToneGate } from "./ai-decision-router"
+import type { AiDmIntent } from "./qstash"
 import type { AutomationAIPlaybook } from "./types"
 
 export interface AiHistoryTurn {
@@ -32,7 +33,8 @@ export interface StructuredAiReplyInput {
   businessProfileRaw?: string | null
   voiceNotes?: string | null
   leadSummary?: string | null
-  intent?: "business_reply" | "casual_chat"
+  diagnosticData?: Record<string, any> | null
+  intent?: AiDmIntent
   needsRuleLookup?: boolean
   needsContactOrLink?: boolean
   voiceExamples?: VoicePoolExample[] | null
@@ -94,13 +96,34 @@ const DEFAULT_FALLBACK_EXAMPLES = `STYLE REFERENCE (COMPOSED PEER VOICE):
 
 function buildTalkativenessRule(
   level: 1 | 2 | 3,
-  intent?: "business_reply" | "casual_chat",
+  intent?: AiDmIntent,
 ): { instruction: string; maxOutputTokens: number } {
+  if (intent === "peer_close") {
+    return {
+      instruction:
+        "MODE = PEER_CLOSE: Reply in 1 brief, polite sentence (<= 16 words) answering at a high level and wishing them well. Ask ZERO questions and do NOT continue the thread.",
+      maxOutputTokens: 200,
+    }
+  }
   if (intent === "casual_chat") {
     return {
       instruction:
         "MODE = CASUAL_CLOSE: Reply in 1 short, composed sentence (5-14 words). Acknowledge politely and DO NOT ask business, order volume, or bottleneck questions.",
       maxOutputTokens: 220,
+    }
+  }
+  if (intent === "self_serve_diagnostic") {
+    return {
+      instruction:
+        "MODE = SELF_SERVE_DIAGNOSTIC: Briefly acknowledge their situation and share the Booking/Diagnostic URL from CONTACT_INFO so they can fill out the quick diagnostic first. Do NOT pitch a live meeting directly; max 1 short sentence after the link.",
+      maxOutputTokens: 320,
+    }
+  }
+  if (intent === "vip_book_call") {
+    return {
+      instruction:
+        "MODE = VIP_BOOK_CALL: Briefly validate their bottleneck and invite them to book a free 15-min diagnostic screen-share using the Booking URL from CONTACT_INFO. Keep it composed and direct.",
+      maxOutputTokens: 340,
     }
   }
   if (level === 1) {
@@ -211,7 +234,11 @@ export async function generateStructuredAIReply(
   const contextLines: string[] = [talkRule.instruction]
   if (params.ownerName?.trim()) contextLines.push(`ACCOUNT OWNER: ${params.ownerName.trim()}`)
 
-  const includeContact = params.needsContactOrLink !== false || Boolean(params.activePlaybook?.enabled)
+  const includeContact =
+    params.needsContactOrLink !== false ||
+    params.intent === "self_serve_diagnostic" ||
+    params.intent === "vip_book_call" ||
+    Boolean(params.activePlaybook?.enabled)
   if (includeContact) {
     const contactParts: string[] = []
     if (params.businessWhatsapp?.trim()) contactParts.push(`WhatsApp: ${params.businessWhatsapp.trim()}`)
@@ -235,6 +262,24 @@ export async function generateStructuredAIReply(
 
   if (params.leadSummary?.trim()) {
     contextLines.push(`LEAD_SUMMARY:\n${params.leadSummary.trim()}`)
+  }
+
+  if (params.diagnosticData && Object.keys(params.diagnosticData).length > 0) {
+    const d = params.diagnosticData
+    const parts = [
+      d.source ? `source=${d.source}` : "",
+      d.businessName ? `business=${d.businessName}` : "",
+      d.businessModel ? `model=${d.businessModel}` : "",
+      d.industry ? `industry=${d.industry}` : "",
+      d.tier ? `tier=${d.tier}` : "",
+      d.score != null ? `form_score=${d.score}` : "",
+      d.bookingStartTime ? `booked_call=${d.bookingStartTime}` : "",
+    ].filter(Boolean)
+    if (parts.length) {
+      contextLines.push(
+        `DIAGNOSTIC_FORM_SUBMITTED (already provided on website — do NOT re-ask these):\n${parts.join(" | ")}`,
+      )
+    }
   }
 
   if (params.activePlaybook?.enabled && params.playbookStatus === "active") {
@@ -323,7 +368,7 @@ export async function generateStructuredAIReply(
       apiKey,
       toneGateModel,
       draftReply: result.reply,
-      intent: params.intent,
+      intent: params.intent === "casual_chat" || params.intent === "peer_close" ? "casual_chat" : "business_reply",
     })
     result.tokensUsed += gate.tokensUsed
     if (!gate.pass) {

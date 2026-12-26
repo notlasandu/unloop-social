@@ -17,6 +17,11 @@ export interface Conversation {
     ai_escalation_reason?: string | null
     ai_draft_reply?: string | null
     ai_last_trigger_mid?: string | null
+    ai_potential_score?: number | null
+    ai_heat_score?: number | null
+    ai_lead_summary?: string | null
+    ai_last_intent?: string | null
+    ai_diagnostic_data?: Record<string, any> | null
     created_at: string
     updated_at: string
 }

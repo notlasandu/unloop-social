@@ -63,7 +63,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   const [{ data: conv }, { data: user }] = await Promise.all([
     supabase
       .from("conversations")
-      .select("id, recipient_id, recipient_username, platform, active_automation_id, ai_playbook_status, ai_paused_until, ai_last_trigger_mid, ai_lead_summary")
+      .select("id, recipient_id, recipient_username, platform, active_automation_id, ai_playbook_status, ai_paused_until, ai_last_trigger_mid, ai_lead_summary, ai_diagnostic_data")
       .eq("id", payload.conversationId)
       .maybeSingle(),
     supabase
@@ -201,6 +201,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     businessProfileRaw: formatBusinessProfile(user.ai_context),
     voiceNotes: user.ai_voice_notes,
     leadSummary: conv.ai_lead_summary,
+    diagnosticData: conv.ai_diagnostic_data,
     intent: payload.intent,
     needsRuleLookup: payload.needsRuleLookup,
     needsContactOrLink: payload.needsContactOrLink,

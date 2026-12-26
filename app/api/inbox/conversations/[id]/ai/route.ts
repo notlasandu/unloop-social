@@ -1,6 +1,72 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
+import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  const sessionUserId = await resolveAuthenticatedUserId(request)
+  if (!sessionUserId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  const { id } = await context.params
+  const body = await request.json().catch(() => ({}))
+  const hint = typeof body?.hint === "string" ? body.hint.trim() : ""
+
+  const supabase = getSupabaseAdmin()
+  const [{ data: conv }, { data: user }, { data: lastContact }] = await Promise.all([
+    supabase
+      .from("conversations")
+      .select("id, user_id, ai_lead_summary, ai_diagnostic_data, last_message_snippet")
+      .eq("id", id)
+      .eq("user_id", sessionUserId)
+      .maybeSingle(),
+    supabase
+      .from("users")
+      .select("id, username, groq_api_key, ai_model, ai_fallback_model, ai_escalation_draft_model, ai_embedding_model")
+      .eq("id", sessionUserId)
+      .maybeSingle(),
+    supabase
+      .from("messages")
+      .select("content")
+      .eq("conversation_id", id)
+      .eq("sender_type", "contact")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ])
+
+  if (!conv || !user) {
+    return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
+  }
+
+  const draft = await generateEscalationDraft({
+    supabase,
+    conversationId: conv.id,
+    userId: Number(sessionUserId),
+    apiKey: decryptApiKey(user.groq_api_key),
+    draftModel: user.ai_escalation_draft_model || user.ai_model,
+    fallbackModel: user.ai_fallback_model || user.ai_model,
+    embeddingModel: user.ai_embedding_model,
+    ownerName: user.username,
+    leadSummary: conv.ai_lead_summary,
+    diagnosticData: conv.ai_diagnostic_data,
+    incomingMessage: lastContact?.content || conv.last_message_snippet || hint || "hello",
+    hint,
+    persistToConv: false,
+  })
+
+  if (!draft) {
+    return NextResponse.json({ error: "Could not generate suggested reply" }, { status: 500 })
+  }
+
+  return NextResponse.json({ ok: true, draft })
+}
 
 export async function PATCH(
   request: NextRequest,
