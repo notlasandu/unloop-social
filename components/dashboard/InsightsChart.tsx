@@ -19,9 +19,9 @@ export interface DailyInsightPoint {
 
 export default function InsightsChart({ daily }: { daily: DailyInsightPoint[] }) {
   return (
-    <div className="h-80 w-full px-3 py-5 sm:px-5">
+    <div className="h-64 sm:h-80 w-full px-1.5 py-4 sm:px-5 sm:py-5">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={daily} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+        <AreaChart data={daily} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
           <defs>
             <linearGradient id="gradOutbound" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
@@ -46,6 +46,7 @@ export default function InsightsChart({ daily }: { daily: DailyInsightPoint[] })
             minTickGap={24}
           />
           <YAxis
+            width={36}
             allowDecimals={false}
             tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
             axisLine={false}

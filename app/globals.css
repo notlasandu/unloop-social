@@ -263,3 +263,17 @@ body {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
 }
+
+.chat-autogrow-textarea {
+  field-sizing: content;
+  height: auto;
+  min-block-size: 2.5rem;
+  max-block-size: 8.5rem;
+}
+
+@media (pointer: coarse) {
+  .touch-target-44 {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}

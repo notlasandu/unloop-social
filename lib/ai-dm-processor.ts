@@ -176,13 +176,27 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     availableRules,
   })
 
-  if (!aiResult) return { status: "failed", detail: "gemini_null" }
+  if (!aiResult) {
+    await supabase.from("webhook_events").insert({
+      event_type: "ai_reply_failed",
+      user_id: user.id,
+      data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: "gemini_null" },
+    })
+    return { status: "failed", detail: "gemini_null" }
+  }
 
   if (aiResult.rateLimited === "daily") {
-    await supabase
-      .from("users")
-      .update({ ai_quota_exhausted_until: nextMidnightPacificIso() })
-      .eq("id", user.id)
+    await Promise.all([
+      supabase
+        .from("users")
+        .update({ ai_quota_exhausted_until: nextMidnightPacificIso() })
+        .eq("id", user.id),
+      supabase.from("webhook_events").insert({
+        event_type: "ai_quota_exhausted",
+        user_id: user.id,
+        data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: aiResult.reason },
+      }),
+    ])
     return { status: "aborted", detail: "gemini_daily_429" }
   }
   if (aiResult.rateLimited === "minute") {
@@ -201,14 +215,21 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   }
 
   if (aiResult.action === "escalate") {
-    await supabase
-      .from("conversations")
-      .update({
-        ai_playbook_status: "escalated",
-        ai_escalation_reason: aiResult.reason || "Needs your attention",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", conv.id)
+    await Promise.all([
+      supabase
+        .from("conversations")
+        .update({
+          ai_playbook_status: "escalated",
+          ai_escalation_reason: aiResult.reason || "Needs your attention",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", conv.id),
+      supabase.from("webhook_events").insert({
+        event_type: "ai_escalated",
+        user_id: user.id,
+        data: { conversationId: conv.id, recipient: conv.recipient_username, reason: aiResult.reason, tokensUsed: aiResult.tokensUsed },
+      }),
+    ])
     return { status: "escalated", detail: aiResult.reason }
   }
 
@@ -270,13 +291,20 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   })
 
   if (effectiveMode === "shadow") {
-    await supabase
-      .from("conversations")
-      .update({
-        ai_draft_reply: finalReply,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", conv.id)
+    await Promise.all([
+      supabase
+        .from("conversations")
+        .update({
+          ai_draft_reply: finalReply,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", conv.id),
+      supabase.from("webhook_events").insert({
+        event_type: "ai_shadow_draft",
+        user_id: user.id,
+        data: { conversationId: conv.id, recipient: conv.recipient_username, lang: aiResult.lang, tokensUsed: aiResult.tokensUsed, reason: aiResult.reason },
+      }),
+    ])
     return { status: "shadow_draft", detail: aiResult.reason }
   }
 
@@ -316,6 +344,11 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         updated_at: nowIso,
       })
       .eq("id", conv.id),
+    supabase.from("webhook_events").insert({
+      event_type: "ai_reply_sent",
+      user_id: user.id,
+      data: { conversationId: conv.id, recipient: conv.recipient_username, lang: aiResult.lang, tokensUsed: aiResult.tokensUsed, reason: aiResult.reason, messageId: sendResult.id || null },
+    }),
   ])
 
   return { status: "sent", detail: aiResult.reason }

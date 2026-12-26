@@ -1,112 +1,101 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import dynamic from "next/dynamic"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
+import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ConversationList } from "@/components/inbox/ConversationList"
 import { ChatWindow } from "@/components/inbox/ChatWindow"
-import { MessageSquare, Send } from "lucide-react"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { cn } from "@/lib/utils"
 import type { Conversation } from "@/types/db"
 
 const CommentsView = dynamic(
-    () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
-    { ssr: false, loading: () => <SectionLoader className="flex-1" /> },
+  () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
+  { ssr: false, loading: () => <SectionLoader className="flex-1" /> },
 )
 
 export default function InboxPage() {
-    const { userId, isLoading } = useInstagramSession()
-    const [activeTab, setActiveTab] = useState<"dm" | "comments">("dm")
-    const [selectedConv, setSelectedConv] = useState<Conversation | null>(null)
+  const { userId, isLoading } = useInstagramSession()
+  const [activeTab, setActiveTab] = useState<"dm" | "comments">("dm")
+  const [selectedConv, setSelectedConv] = useState<Conversation | null>(null)
+  const mobileViewport = useVisualViewport(activeTab === "dm" && Boolean(selectedConv))
 
-    const handleSelect = (conv: Conversation) => {
-        setSelectedConv(conv)
-    }
+  useEffect(() => {
+    if (!userId || typeof window === "undefined") return
+    const targetId = new URLSearchParams(window.location.search).get("conversationId")
+    if (!targetId) return
 
-    if (isLoading) {
-        return <PageLoader />
-    }
+    setActiveTab("dm")
+    fetch(`/api/inbox/conversations?userId=${encodeURIComponent(userId)}&limit=100`)
+      .then((res) => res.json())
+      .then((data) => {
+        const list: Conversation[] = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : []
+        const match = list.find((c) => c.id === targetId)
+        if (match) setSelectedConv(match)
+      })
+      .catch(() => {})
+  }, [userId])
 
-    if (!userId) {
-        return null
-    }
+  if (isLoading) {
+    return <PageLoader />
+  }
 
-    return (
-        <div className="h-[calc(100dvh-4rem)] m-0 border-0 rounded-none overflow-hidden bg-card flex flex-col md:h-[calc(100vh-3rem)] md:m-6 md:rounded-xl md:border md:border-border">
-            {/* Top Navigation Tabs */}
-            <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-border bg-muted/40 shrink-0 overflow-x-auto">
-                <div className="flex items-center gap-1 p-1 bg-muted rounded-xl">
-                    <button
-                        onClick={() => setActiveTab("dm")}
-                        className={cn(
-                            "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all",
-                            activeTab === "dm"
-                                ? "bg-background text-foreground shadow-sm"
-                                : "text-muted-foreground hover:text-foreground"
-                        )}
-                    >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Direct Messages</span>
-                    </button>
-                    <button
-                        onClick={() => setActiveTab("comments")}
-                        className={cn(
-                            "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all",
-                            activeTab === "comments"
-                                ? "bg-background text-foreground shadow-sm"
-                                : "text-muted-foreground hover:text-foreground"
-                        )}
-                    >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Post Comments</span>
-                    </button>
-                </div>
+  if (!userId) {
+    return null
+  }
 
-                <div className="text-[11px] text-muted-foreground hidden sm:block">
-                    Unified FB & IG Messaging Hub
-                </div>
-            </div>
+  return (
+    <div className="h-[calc(100dvh-4rem)] md:h-dvh w-full m-0 border-0 rounded-none overflow-hidden bg-background flex">
+      {activeTab === "dm" ? (
+        <>
+          {/* Left Sidebar: Conversation List */}
+          <div
+            className={cn(
+              "w-full md:w-[350px] lg:w-[360px] shrink-0 md:border-r md:border-border bg-background h-full flex flex-col min-w-0",
+              selectedConv ? "hidden md:flex" : "flex"
+            )}
+          >
+            <ConversationList
+              userId={userId}
+              selectedId={selectedConv?.id || null}
+              onSelect={setSelectedConv}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+            />
+          </div>
 
-            {/* Main Content Area */}
-            <div className="flex-1 overflow-hidden relative flex">
-                {activeTab === "dm" ? (
-                    <>
-                        {/* Left Sidebar: Conversation List */}
-                        <div className={cn(
-                            "w-full md:w-[350px] shrink-0 border-r border-border bg-card h-full flex flex-col",
-                            selectedConv ? "hidden md:flex" : "flex"
-                        )}>
-                            <ConversationList
-                                userId={userId}
-                                selectedId={selectedConv?.id || null}
-                                onSelect={handleSelect}
-                            />
-                        </div>
-
-                        {/* Right Main: Chat Window */}
-                        <div className={cn(
-                            "flex-1 min-w-0 bg-card h-full flex flex-col",
-                            selectedConv ? "flex" : "hidden md:flex"
-                        )}>
-                            <ChatWindow
-                                conversationId={selectedConv?.id || null}
-                                conversation={selectedConv}
-                                recipientName={selectedConv?.recipient_username || null}
-                                recipientId={selectedConv?.recipient_id?.toString()}
-                                platform={selectedConv?.platform}
-                                userId={userId}
-                                onBack={() => setSelectedConv(null)}
-                                onConversationPatch={(patch) =>
-                                    setSelectedConv((prev) => (prev ? { ...prev, ...patch } : prev))
-                                }
-                            />
-                        </div>
-                    </>
-                ) : (
-                    <CommentsView userId={userId} />
-                )}
-            </div>
-        </div>
-    )
+          {/* Right Main: Chat Window (full-screen overlay on mobile when open) */}
+          <div
+            style={
+              selectedConv && mobileViewport
+                ? { height: `${mobileViewport.height}px`, top: `${mobileViewport.offsetTop}px` }
+                : undefined
+            }
+            className={cn(
+              "bg-background flex flex-col min-w-0",
+              selectedConv
+                ? "fixed inset-x-0 top-0 bottom-0 z-50 h-dvh w-full md:static md:inset-auto md:z-auto md:h-full md:flex-1 flex"
+                : "hidden md:flex md:flex-1 md:h-full"
+            )}
+          >
+            <ChatWindow
+              conversationId={selectedConv?.id || null}
+              conversation={selectedConv}
+              recipientName={selectedConv?.recipient_username || null}
+              recipientId={selectedConv?.recipient_id?.toString()}
+              platform={selectedConv?.platform}
+              userId={userId}
+              onBack={() => setSelectedConv(null)}
+              onConversationPatch={(patch) =>
+                setSelectedConv((prev) => (prev ? { ...prev, ...patch } : prev))
+              }
+            />
+          </div>
+        </>
+      ) : (
+        <CommentsView userId={userId} activeTab={activeTab} onTabChange={setActiveTab} />
+      )}
+    </div>
+  )
 }

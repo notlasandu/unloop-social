@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useState, useMemo } from "react"
-import { Search, UserCircle, RefreshCw } from "lucide-react"
+import { Search, RefreshCw, X } from "lucide-react"
 import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
+import { InboxTabSwitcher } from "@/components/inbox/InboxTabSwitcher"
 import { cn } from "@/lib/utils"
 import { readCache, writeCache } from "@/lib/client-cache"
 import type { Conversation, InboxPlatform } from "@/types/db"
@@ -13,9 +14,44 @@ interface ConversationListProps {
   userId: string
   selectedId: string | null
   onSelect: (conv: Conversation) => void
+  activeTab: "dm" | "comments"
+  onTabChange: (tab: "dm" | "comments") => void
 }
 
-export function ConversationList({ userId, selectedId, onSelect }: ConversationListProps) {
+function formatSmartTime(iso: string): string {
+  const date = new Date(iso)
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000)
+
+  if (diffDays === 0) {
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  }
+  if (diffDays === 1) {
+    return "Yesterday"
+  }
+  return date.toLocaleDateString([], { month: "short", day: "numeric" })
+}
+
+function formatSnippet(snippet: string | null | undefined): string {
+  if (!snippet) return "Open to view conversation"
+  const trimmed = snippet.trim()
+  if (trimmed === "[Attachment]") return "Sent an attachment"
+  if (trimmed === "[Image]") return "Sent an image"
+  if (trimmed === "[Video]") return "Sent a video"
+  if (trimmed === "[Audio]") return "Sent a voice message"
+  if (trimmed === "[Reel]") return "Shared a reel"
+  return trimmed
+}
+
+export function ConversationList({
+  userId,
+  selectedId,
+  onSelect,
+  activeTab,
+  onTabChange,
+}: ConversationListProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
   const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you">("all")
@@ -28,12 +64,16 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
   const fetchConversations = async (opts?: { cursor?: string | null; append?: boolean }) => {
     if (!userId) return
     const append = Boolean(opts?.append)
-    const cacheKey = !append && !searchQuery.trim() && !opts?.cursor
-      ? `inbox_convs_${userId}_${platformFilter}`
-      : null
+    const cacheKey =
+      !append && !searchQuery.trim() && !opts?.cursor
+        ? `inbox_convs_${userId}_${platformFilter}`
+        : null
 
     if (cacheKey) {
-      const cached = readCache<{ items: Conversation[]; hasMore: boolean; nextCursor: string | null }>(cacheKey, 20_000)
+      const cached = readCache<{ items: Conversation[]; hasMore: boolean; nextCursor: string | null }>(
+        cacheKey,
+        20_000,
+      )
       if (cached.data) {
         setConversations(cached.data.items)
         setHasMore(cached.data.hasMore)
@@ -49,7 +89,9 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
         paginated: "true",
         limit: "30",
       })
-      if (platformFilter !== "all" && platformFilter !== "needs_you") params.set("platform", platformFilter)
+      if (platformFilter !== "all" && platformFilter !== "needs_you") {
+        params.set("platform", platformFilter)
+      }
       if (searchQuery.trim()) params.set("search", searchQuery.trim())
       if (opts?.cursor) params.set("cursor", opts.cursor)
 
@@ -98,6 +140,11 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
     await fetchConversations()
   }
 
+  const needsYouCount = useMemo(
+    () => conversations.filter((c) => c.ai_playbook_status === "escalated" || Boolean(c.ai_draft_reply)).length,
+    [conversations],
+  )
+
   const filteredConversations = useMemo(() => {
     return conversations.filter((c) => {
       if (platformFilter === "needs_you") {
@@ -120,107 +167,152 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
   }
 
   return (
-    <div className="flex flex-col h-full border-r border-border bg-card w-full md:w-[350px]">
-      <div className="p-3 border-b border-border space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Direct Messages</span>
-          <Button variant="ghost" size="icon" onClick={handleRefresh} disabled={isRefreshing} className="h-7 w-7 text-muted-foreground">
-            <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
+    <div className="flex flex-col h-full bg-background w-full min-w-0 overflow-hidden">
+      <div className="px-4 pt-3.5 pb-3 border-b border-border space-y-3 shrink-0 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <InboxTabSwitcher activeTab={activeTab} onTabChange={onTabChange} />
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            aria-label="Sync conversations"
+            className="h-10 w-10 md:h-8 md:w-8 text-muted-foreground hover:text-foreground shrink-0"
+          >
+            <RefreshCw className={cn("w-4 h-4", isRefreshing && "animate-spin")} aria-hidden="true" />
           </Button>
         </div>
-        <div className="flex items-center gap-1 p-1 bg-muted rounded-lg text-xs">
-          {(["all", "needs_you", "instagram", "facebook"] as const).map((p) => (
-            <button
-              key={p}
-              onClick={() => setPlatformFilter(p)}
-              className={cn(
-                "flex-1 py-1 rounded-md text-center font-medium transition-colors",
-                platformFilter === p
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {p === "all" ? "All" : p === "needs_you" ? "Needs You" : p === "instagram" ? "IG" : "FB"}
-            </button>
-          ))}
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {(["all", "needs_you", "instagram", "facebook"] as const).map((p) => {
+            const active = platformFilter === p
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPlatformFilter(p)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 md:min-h-8 rounded-full text-xs font-medium whitespace-nowrap transition-colors shrink-0 border",
+                  active
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-muted text-muted-foreground border-transparent hover:text-foreground"
+                )}
+              >
+                <span>
+                  {p === "all" ? "All" : p === "needs_you" ? "Needs You" : p === "instagram" ? "IG" : "FB"}
+                </span>
+                {p === "needs_you" && needsYouCount > 0 && (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.2 rounded-full text-[10px] font-bold leading-tight",
+                      active ? "bg-primary-foreground text-primary" : "bg-amber-500/20 text-amber-500"
+                    )}
+                  >
+                    {needsYouCount}
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </div>
+
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
           <input
-            className="w-full bg-background border border-input rounded-lg pl-9 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            type="search"
+            aria-label="Search conversations"
+            className="w-full h-10 md:h-9 bg-muted border border-transparent focus:border-border rounded-xl pl-10 pr-9 text-base md:text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             placeholder="Search conversations..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div className="flex-1 overflow-y-auto divide-y divide-border pb-[env(safe-area-inset-bottom)]">
         {filteredConversations.length === 0 ? (
-          <div className="text-center py-10 text-muted-foreground text-xs">
+          <div className="text-center py-12 px-4 text-muted-foreground text-sm">
             No conversations found.
           </div>
         ) : (
           filteredConversations.map((conv) => {
             const isSelected = selectedId === conv.id
             const isFb = conv.platform === "facebook"
+            const isEscalated = conv.ai_playbook_status === "escalated"
+            const hasDraft = Boolean(conv.ai_draft_reply) && !isEscalated
+            const initial = (conv.recipient_username || "U").slice(0, 1).toUpperCase()
+
             return (
-              <div
+              <button
                 key={conv.id}
+                type="button"
                 onClick={() => onSelect(conv)}
                 className={cn(
-                  "p-2.5 rounded-lg flex items-center gap-3 cursor-pointer transition-colors border",
-                  isSelected ? "bg-accent border-border" : "border-transparent hover:bg-accent/60"
+                  "w-full px-4 py-3.5 min-h-[72px] flex items-center gap-3.5 text-left transition-colors",
+                  isEscalated && "border-l-2 border-l-amber-500",
+                  isSelected ? "bg-accent" : "hover:bg-accent/60 active:bg-accent"
                 )}
               >
-                <div className="w-10 h-10 rounded-full bg-muted border border-border flex items-center justify-center shrink-0 relative">
-                  <UserCircle className="w-6 h-6 text-muted-foreground" />
+                <div className="w-11 h-11 rounded-full bg-muted border border-border flex items-center justify-center shrink-0 relative text-sm font-semibold text-foreground">
+                  {initial}
                   <span
                     className={cn(
-                      "absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] text-white font-bold",
+                      "absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[8px] text-white font-bold ring-2 ring-background",
                       isFb ? "bg-blue-600" : "bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600"
                     )}
                   >
                     {isFb ? "FB" : "IG"}
                   </span>
                 </div>
-                <div className="flex-1 min-w-0 text-left">
-                  <div className="flex items-center justify-between mb-0.5 gap-1">
-                    <span className="font-semibold text-xs truncate text-foreground">
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="font-semibold text-[15px] md:text-sm truncate text-foreground">
                       {conv.recipient_username}
                     </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {conv.ai_playbook_status === "escalated" && (
-                        <span className="rounded bg-amber-500/15 text-amber-500 px-1.5 py-0.5 text-[9px] font-semibold">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isEscalated && (
+                        <span className="rounded-full bg-amber-500/15 text-amber-500 px-2 py-0.5 text-[10px] font-semibold">
                           Needs You
                         </span>
                       )}
-                      {conv.ai_draft_reply && conv.ai_playbook_status !== "escalated" && (
-                        <span className="rounded bg-purple-500/15 text-purple-400 px-1.5 py-0.5 text-[9px] font-semibold">
+                      {hasDraft && (
+                        <span className="rounded-full bg-purple-500/15 text-purple-400 px-2 py-0.5 text-[10px] font-semibold">
                           AI Draft
                         </span>
                       )}
-                      <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                        {new Date(conv.last_message_at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        {formatSmartTime(conv.last_message_at)}
                       </span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {conv.last_message_snippet || "Open to view conversation"}
+                  <p className="text-[13px] md:text-xs text-muted-foreground truncate">
+                    {formatSnippet(conv.last_message_snippet)}
                   </p>
                 </div>
-              </div>
+              </button>
             )
           })
         )}
+
         {hasMore && (
-          <div className="pt-2 pb-1 flex justify-center">
+          <div className="p-3 flex justify-center">
             <Button
               variant="ghost"
               size="sm"
               onClick={() => fetchConversations({ cursor: nextCursor, append: true })}
               disabled={loadingMore}
-              className="text-xs text-muted-foreground w-full"
+              className="text-xs text-muted-foreground w-full min-h-10"
             >
               {loadingMore ? <Spinner size="sm" className="mr-1.5" /> : null}
               Load more conversations

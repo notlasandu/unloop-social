@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { Sidebar } from "@/components/layout/sidebar"
 import { MobileNav } from "@/components/layout/mobile-nav"
+import { NotificationsBell } from "@/components/layout/NotificationsBell"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { Zap } from "lucide-react"
 import { PageLoader } from "@/components/ui/unloop-loader"
@@ -51,17 +52,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col transition-[padding] duration-200 ${
+        className={`flex-1 min-w-0 w-full flex flex-col transition-[padding] duration-200 ${
           sidebarCollapsed ? "md:pl-[72px]" : "md:pl-64"
         }`}
       >
         {/* Mobile Header (Visible only on small screens) */}
-        <header className="md:hidden h-16 border-b border-border bg-background flex items-center justify-between px-4 sticky top-0 z-40">
-          <span className="font-serif-display text-xl text-foreground">Unloop Social</span>
-          <MobileNav username={username || "User"} profilePic={profilePic} onLogout={logout} />
+        <header className="md:hidden h-16 border-b border-border bg-background flex items-center justify-between gap-2 px-3 sticky top-0 z-40">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <MobileNav username={username || "User"} profilePic={profilePic} onLogout={logout} />
+            <span className="font-serif-display text-xl text-foreground truncate">Unloop Social</span>
+          </div>
+          <NotificationsBell />
         </header>
 
-        <main className="dashboard-canvas flex-1 relative overflow-x-clip">{children}</main>
+        <main className="dashboard-canvas flex-1 min-w-0 relative overflow-x-clip">{children}</main>
       </div>
 
       {/* Business Portfolio Not Connected Modal */}

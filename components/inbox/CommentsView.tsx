@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { SectionLoader } from "@/components/ui/unloop-loader"
+import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { CommentPostList } from "./CommentPostList"
 import { CommentThreadPane } from "./CommentThreadPane"
 import { cn } from "@/lib/utils"
@@ -10,9 +11,11 @@ import type { PostComment, InboxPlatform } from "@/types/db"
 
 interface CommentsViewProps {
   userId: string
+  activeTab: "dm" | "comments"
+  onTabChange: (tab: "dm" | "comments") => void
 }
 
-export function CommentsView({ userId }: CommentsViewProps) {
+export function CommentsView({ userId, activeTab, onTabChange }: CommentsViewProps) {
   const [comments, setComments] = useState<PostComment[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
@@ -21,12 +24,16 @@ export function CommentsView({ userId }: CommentsViewProps) {
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
+  const mobileViewport = useVisualViewport(Boolean(selectedPostId))
 
   const fetchComments = async (opts?: { cursor?: string | null; append?: boolean }) => {
     const append = Boolean(opts?.append)
     const cacheKey = !append && !opts?.cursor ? `inbox_comments_${userId}_${platformFilter}` : null
     if (cacheKey) {
-      const cached = readCache<{ items: PostComment[]; hasMore: boolean; nextCursor: string | null }>(cacheKey, 20_000)
+      const cached = readCache<{ items: PostComment[]; hasMore: boolean; nextCursor: string | null }>(
+        cacheKey,
+        20_000,
+      )
       if (cached.data) {
         setComments(cached.data.items)
         setHasMore(cached.data.hasMore)
@@ -98,19 +105,19 @@ export function CommentsView({ userId }: CommentsViewProps) {
           }
         }
         return c
-      })
+      }),
     )
   }
 
   if (loading) {
-    return <SectionLoader className="h-full py-0" />
+    return <SectionLoader className="h-full w-full py-0" />
   }
 
   return (
     <div className="flex h-full w-full relative">
       <div
         className={cn(
-          "w-full md:w-[350px] shrink-0 border-r border-border bg-card h-full flex flex-col",
+          "w-full md:w-[350px] lg:w-[360px] shrink-0 md:border-r md:border-border bg-background h-full flex flex-col min-w-0",
           selectedPostId ? "hidden md:flex" : "flex"
         )}
       >
@@ -125,13 +132,22 @@ export function CommentsView({ userId }: CommentsViewProps) {
           hasMore={hasMore}
           loadingMore={loadingMore}
           onLoadMore={() => fetchComments({ cursor: nextCursor, append: true })}
+          activeTab={activeTab}
+          onTabChange={onTabChange}
         />
       </div>
 
       <div
+        style={
+          selectedPostId && mobileViewport
+            ? { height: `${mobileViewport.height}px`, top: `${mobileViewport.offsetTop}px` }
+            : undefined
+        }
         className={cn(
-          "flex-1 min-w-0 bg-card h-full flex flex-col",
-          selectedPostId ? "flex" : "hidden md:flex"
+          "bg-background flex flex-col min-w-0",
+          selectedPostId
+            ? "fixed inset-x-0 top-0 bottom-0 z-50 h-dvh w-full md:static md:inset-auto md:z-auto md:h-full md:flex-1 flex"
+            : "hidden md:flex md:flex-1 md:h-full"
         )}
       >
         <CommentThreadPane

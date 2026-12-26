@@ -1,9 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Brain, RefreshCw, ShieldAlert, Sparkles } from "lucide-react"
-import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import Link from "next/link"
+import { Brain, Check, KeyRound, MessageSquare, RefreshCw, Save, ShieldAlert, Sparkles } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
+import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 
 type AiMode = "off" | "shadow" | "live"
 
@@ -30,7 +31,7 @@ const DEFAULT_GEMINI_MODELS: GeminiModelOption[] = [
 ]
 
 const TALKATIVENESS_LABELS: Record<number, { title: string; hint: string }> = {
-  1: { title: "1 · Brief", hint: "1 short sentence, cuts straight to the link (saves ~3x quota)" },
+  1: { title: "1 · Brief", hint: "1 short sentence, cuts straight to the link (~3x more leads/day)" },
   2: { title: "2 · Balanced", hint: "1–2 crisp sentences, natural Singlish/English peer tone" },
   3: { title: "3 · Conversational", hint: "2–3 short sentences, full warm opener + icebreaker" },
 }
@@ -40,7 +41,6 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [showConfig, setShowConfig] = useState(false)
 
   const [apiKey, setApiKey] = useState("")
   const [hasApiKey, setHasApiKey] = useState(false)
@@ -49,6 +49,7 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [modelOptions, setModelOptions] = useState<GeminiModelOption[]>(DEFAULT_GEMINI_MODELS)
   const [refreshingModels, setRefreshingModels] = useState(false)
   const [modelRefreshError, setModelRefreshError] = useState("")
+
   const [voiceNotes, setVoiceNotes] = useState("")
   const [coldDmEnabled, setColdDmEnabled] = useState(true)
   const [delayMin, setDelayMin] = useState(15)
@@ -83,9 +84,8 @@ export function AssistantSettings({ userId }: { userId: string }) {
   useEffect(() => {
     if (!userId) return
     const cachedModels = readCache<GeminiModelOption[]>(`gemini_models_${userId}`, 7 * 24 * 60 * 60 * 1000)
-    if (cachedModels.data?.length) {
-      setModelOptions(cachedModels.data)
-    }
+    if (cachedModels.data?.length) setModelOptions(cachedModels.data)
+
     const cacheKey = `ai_settings_${userId}`
     const cached = readCache<any>(cacheKey, 60_000)
     if (cached.data) {
@@ -118,12 +118,6 @@ export function AssistantSettings({ userId }: { userId: string }) {
       }
     } catch {}
     setSaving(false)
-  }
-
-  const handleModeChange = async (mode: AiMode) => {
-    if (saving || loading) return
-    setAiMode(mode)
-    await persistUpdate({ ai_mode: mode })
   }
 
   const handleRefreshModels = async () => {
@@ -174,297 +168,318 @@ export function AssistantSettings({ userId }: { userId: string }) {
   }
 
   return (
-    <details className="mt-8 border-t border-border pt-5">
-      <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-2">
-        <Brain className="w-3.5 h-3.5" />
-        <span>Gemini AI Assistant Settings</span>
-        <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider">
-          {loading ? "…" : aiMode === "shadow" ? "Shadow (Drafts)" : aiMode}
-        </span>
-      </summary>
-
-      <div className="mt-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-lg border border-border bg-muted/50 p-1 text-xs">
-            {(["off", "shadow", "live"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                disabled={loading || saving}
-                onClick={() => void handleModeChange(m)}
-                className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
-                  aiMode === m ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {m === "off" ? "Off" : m === "shadow" ? "Shadow (Draft only)" : "Live (Auto-send)"}
-              </button>
-            ))}
+    <div className="space-y-6">
+      {/* Card 1: Mode & Delivery Timing */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-5">
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex items-center gap-2">
+            <Brain className="w-4 h-4 text-foreground" />
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Operating Mode &amp; Timing</h2>
+              <p className="text-xs text-muted-foreground">Start in Shadow mode to review drafts in Conversations before going Live.</p>
+            </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setShowConfig(!showConfig)}
-            className="text-xs underline text-muted-foreground hover:text-foreground"
-          >
-            {showConfig ? "Hide settings" : "Configure Gemini, tone & quota"}
-          </button>
+          <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            {loading ? "…" : aiMode}
+          </span>
         </div>
 
-        {showConfig && (
-          <div className="rounded-xl border border-border bg-card p-5 space-y-5">
-            {/* Gemini API Key */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-foreground">Gemini API Key (Google AI Studio)</label>
-                {hasApiKey && !showApiKey && (
-                  <span className="text-[10px] text-emerald-500 font-mono">● key saved</span>
-                )}
-              </div>
-              {showApiKey || !hasApiKey ? (
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={hasApiKey ? "Enter new Gemini key to replace…" : "AIza…"}
-                    className="flex-1 bg-background border border-border rounded-lg px-3.5 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring font-mono"
-                  />
-                  {hasApiKey && (
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKey(false)}
-                      className="px-3 py-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowApiKey(true)}
-                  className="w-full text-left px-3.5 py-2 rounded-lg border border-border text-muted-foreground text-sm hover:text-foreground transition-colors"
-                >
-                  •••••••••••••••••••• <span className="text-xs ml-2">click to replace</span>
-                </button>
-              )}
-            </div>
-
-            {/* Model + Delay */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-foreground">Gemini Model (Saved in DB)</label>
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshModels()}
-                    disabled={refreshingModels}
-                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${refreshingModels ? "animate-spin" : ""}`} />
-                    <span>{refreshingModels ? "Fetching…" : "Refresh models"}</span>
-                  </button>
-                </div>
-                <select
-                  value={aiModel}
-                  onChange={(e) => setAiModel(e.target.value)}
-                  className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                >
-                  {!modelOptions.some((m) => m.id === aiModel) && (
-                    <option value={aiModel}>{aiModel} (Saved)</option>
-                  )}
-                  {modelOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.displayName} ({m.id})
-                    </option>
-                  ))}
-                </select>
-                {selectedModelMeta?.description && (
-                  <p className="text-[11px] text-muted-foreground leading-snug">
-                    {selectedModelMeta.description}
-                    {selectedModelMeta.inputTokenLimit ? ` · ${(selectedModelMeta.inputTokenLimit / 1000).toFixed(0)}K ctx` : ""}
-                  </p>
-                )}
-                {modelRefreshError && (
-                  <p className="text-[11px] text-amber-500">{modelRefreshError}</p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-foreground">Human-Like Hold Window (sec)</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={5}
-                    max={60}
-                    value={delayMin}
-                    onChange={(e) => setDelayMin(Number(e.target.value))}
-                    className="w-20 bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground"
-                  />
-                  <span className="text-xs text-muted-foreground">to</span>
-                  <input
-                    type="number"
-                    min={5}
-                    max={90}
-                    value={delayMax}
-                    onChange={(e) => setDelayMax(Number(e.target.value))}
-                    className="w-20 bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground"
-                  />
-                  <span className="text-[11px] text-muted-foreground">sec</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Talkativeness & Gemini Quota Guard */}
-            <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Talkativeness &amp; Gemini Quota Guard</span>
-                </div>
-                {quota && (
-                  <span className="text-[11px] font-mono text-muted-foreground">
-                    {quota.tokensUsedToday.toLocaleString()} tok · {quota.requestsUsedToday} req ({quota.usagePct}%)
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {([1, 2, 3] as const).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setTalkativeness(lvl)}
-                    className={`rounded-lg border p-2.5 text-left transition-colors ${
-                      talkativeness === lvl
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{TALKATIVENESS_LABELS[lvl].title}</div>
-                    <div className="text-[10px] mt-0.5 leading-snug opacity-80">{TALKATIVENESS_LABELS[lvl].hint}</div>
-                  </button>
-                ))}
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={autoThrottle}
-                  onChange={(e) => setAutoThrottle(e.target.checked)}
-                  className="rounded border-border"
-                />
-                <span>Auto-step down talkativeness as daily Gemini quota fills (resets midnight PT)</span>
-              </label>
-
-              {autoThrottle && (
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-muted-foreground">Daily Token Cap (TPD)</span>
-                    <input
-                      type="number"
-                      min={5000}
-                      step={10000}
-                      value={dailyTokenBudget}
-                      onChange={(e) => setDailyTokenBudget(Number(e.target.value))}
-                      className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-muted-foreground">Daily Request Cap (RPD)</span>
-                    <input
-                      type="number"
-                      min={10}
-                      step={50}
-                      value={dailyRequestBudget}
-                      onChange={(e) => setDailyRequestBudget(Number(e.target.value))}
-                      className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {quota?.throttledReason && (
-                <div className="flex items-center gap-2 text-[11px] text-amber-500">
-                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                  <span>{quota.throttledReason}</span>
-                </div>
-              )}
-            </div>
-
-            {/* First-time greeting icebreaker */}
-            <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
-              <input
-                type="checkbox"
-                checked={coldDmEnabled}
-                onChange={(e) => setColdDmEnabled(e.target.checked)}
-                className="rounded border-border"
-              />
-              <span>Enable First-Time Greeting Icebreaker (&quot;Hey / Hi&quot; → ask what business they run, first-ever turn only)</span>
-            </label>
-
-            {/* Business Contact & Booking Links (Stored in DB) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="space-y-1">
-                <span className="text-[11px] text-muted-foreground">Business WhatsApp</span>
-                <input
-                  type="text"
-                  value={businessWhatsapp}
-                  onChange={(e) => setBusinessWhatsapp(e.target.value)}
-                  placeholder="+94 7X XXX XXXX"
-                  className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-muted-foreground">Business Email</span>
-                <input
-                  type="email"
-                  value={businessEmail}
-                  onChange={(e) => setBusinessEmail(e.target.value)}
-                  placeholder="hello@yourdomain.com"
-                  className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-muted-foreground">Diagnostic Booking URL</span>
-                <input
-                  type="text"
-                  value={diagnosticUrl}
-                  onChange={(e) => setDiagnosticUrl(e.target.value)}
-                  placeholder="https://yourdomain.com/#diagnostic"
-                  className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground font-mono"
-                />
-              </label>
-            </div>
-
-            {/* Extra Voice / Guardrail Notes */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-foreground">Extra Voice / Guardrail Notes</label>
-                <Link href="/dashboard/settings" className="text-[11px] underline text-muted-foreground hover:text-foreground">
-                  Edit Business Profile in Preferences →
-                </Link>
-              </div>
-              <textarea
-                value={voiceNotes}
-                onChange={(e) => setVoiceNotes(e.target.value)}
-                placeholder="Optional extra instructions (e.g. current offer focus, holidays, things to emphasize this week)…"
-                rows={3}
-                className="w-full bg-background border border-border rounded-lg px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {(
+            [
+              { id: "off", title: "Off", desc: "Only deterministic keyword rules run (0 AI calls)." },
+              { id: "shadow", title: "Shadow (Drafts)", desc: "AI drafts replies into Inbox for 1-click Send / Edit." },
+              { id: "live", title: "Live (Auto-send)", desc: "Sends automatically after the 15–25s human hold." },
+            ] as const
+          ).map((m) => (
             <button
+              key={m.id}
               type="button"
-              onClick={() => void handleSaveAll()}
-              disabled={saving}
-              className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-medium disabled:opacity-50"
+              disabled={loading || saving}
+              onClick={() => {
+                setAiMode(m.id)
+                void persistUpdate({ ai_mode: m.id })
+              }}
+              className={`rounded-xl border p-3.5 text-left transition-colors ${
+                aiMode === m.id
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+              }`}
             >
-              {saving ? "Saving…" : saved ? "Saved ✓" : "Save AI settings"}
+              <div className="text-sm font-semibold">{m.title}</div>
+              <div className="text-xs mt-1 opacity-80 leading-snug">{m.desc}</div>
             </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+          <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={coldDmEnabled}
+              onChange={(e) => setColdDmEnabled(e.target.checked)}
+              className="rounded border-border"
+            />
+            <span>First-Time Greeting Icebreaker (&quot;Hey / Hi&quot; → ask what business they run, first-ever turn only)</span>
+          </label>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Hold window:</span>
+            <input
+              type="number"
+              min={5}
+              max={60}
+              value={delayMin}
+              onChange={(e) => setDelayMin(Number(e.target.value))}
+              className="w-16 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <span className="text-xs text-muted-foreground">–</span>
+            <input
+              type="number"
+              min={5}
+              max={90}
+              value={delayMax}
+              onChange={(e) => setDelayMax(Number(e.target.value))}
+              className="w-16 bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <span className="text-xs text-muted-foreground">sec</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Card 2: Gemini Model & Encrypted API Key */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-5">
+        <div className="flex items-center gap-2 border-b border-border pb-4">
+          <KeyRound className="w-4 h-4 text-foreground" />
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Gemini Model &amp; Credentials</h2>
+            <p className="text-xs text-muted-foreground">API key is encrypted (AES-256-GCM) in Supabase. Model choice is saved in DB.</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-foreground">Gemini API Key (Google AI Studio)</label>
+              {hasApiKey && !showApiKey && <span className="text-[11px] text-emerald-500 font-mono">● encrypted &amp; saved</span>}
+            </div>
+            {showApiKey || !hasApiKey ? (
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={hasApiKey ? "Enter new key to replace…" : "AIza… or AQ.…"}
+                  className="flex-1 bg-background border border-border rounded-lg px-3.5 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring font-mono"
+                />
+                {hasApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey(false)}
+                    className="px-3 py-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowApiKey(true)}
+                className="w-full text-left px-3.5 py-2 rounded-lg border border-border text-muted-foreground text-sm hover:text-foreground transition-colors"
+              >
+                •••••••••••••••••••• <span className="text-xs ml-2">click to replace</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-medium text-foreground">Active Model</label>
+              <button
+                type="button"
+                onClick={() => void handleRefreshModels()}
+                disabled={refreshingModels}
+                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshingModels ? "animate-spin" : ""}`} />
+                <span>{refreshingModels ? "Fetching…" : "Refresh models"}</span>
+              </button>
+            </div>
+            <select
+              value={aiModel}
+              onChange={(e) => setAiModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              {!modelOptions.some((m) => m.id === aiModel) && <option value={aiModel}>{aiModel} (Saved)</option>}
+              {modelOptions.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            {selectedModelMeta?.description && (
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {selectedModelMeta.description}
+                {selectedModelMeta.inputTokenLimit ? ` · ${(selectedModelMeta.inputTokenLimit / 1000).toFixed(0)}K ctx` : ""}
+              </p>
+            )}
+            {modelRefreshError && <p className="text-[11px] text-amber-500">{modelRefreshError}</p>}
+          </div>
+        </div>
+      </section>
+
+      {/* Card 3: Talkativeness & Gemini Quota Guard */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-foreground" />
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Talkativeness &amp; Gemini Quota Guard</h2>
+              <p className="text-xs text-muted-foreground">Automatically scales down reply length &amp; turns as daily Gemini Free Tier quota fills.</p>
+            </div>
+          </div>
+          {quota && (
+            <span className="text-xs font-mono text-muted-foreground">
+              {quota.tokensUsedToday.toLocaleString()} tok · {quota.requestsUsedToday} req ({quota.usagePct}%)
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {([1, 2, 3] as const).map((lvl) => (
+            <button
+              key={lvl}
+              type="button"
+              onClick={() => setTalkativeness(lvl)}
+              className={`rounded-xl border p-3 text-left transition-colors ${
+                talkativeness === lvl
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <div className="text-xs font-semibold">{TALKATIVENESS_LABELS[lvl].title}</div>
+              <div className="text-[11px] mt-1 opacity-80 leading-snug">{TALKATIVENESS_LABELS[lvl].hint}</div>
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={autoThrottle}
+            onChange={(e) => setAutoThrottle(e.target.checked)}
+            className="rounded border-border"
+          />
+          <span>Auto-step down talkativeness as daily Gemini quota fills (resets midnight PT)</span>
+        </label>
+
+        {autoThrottle && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="space-y-1">
+              <span className="text-xs text-muted-foreground">Daily Token Cap (TPD)</span>
+              <input
+                type="number"
+                min={5000}
+                step={10000}
+                value={dailyTokenBudget}
+                onChange={(e) => setDailyTokenBudget(Number(e.target.value))}
+                className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-muted-foreground">Daily Request Cap (RPD)</span>
+              <input
+                type="number"
+                min={10}
+                step={50}
+                value={dailyRequestBudget}
+                onChange={(e) => setDailyRequestBudget(Number(e.target.value))}
+                className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+              />
+            </label>
           </div>
         )}
+
+        {quota?.throttledReason && (
+          <div className="flex items-center gap-2 text-xs text-amber-500">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>{quota.throttledReason}</span>
+          </div>
+        )}
+      </section>
+
+      {/* Card 4: Contact Info & Voice Notes */}
+      <section className="rounded-xl border border-border bg-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-foreground" />
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Contact Info &amp; Extra Voice Notes</h2>
+              <p className="text-xs text-muted-foreground">Injected dynamically into prompts so nothing is hardcoded in the repo.</p>
+            </div>
+          </div>
+          <Link href="/dashboard/settings" className="text-xs underline text-muted-foreground hover:text-foreground">
+            Business Knowledge in Preferences →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <label className="space-y-1.5">
+            <span className="text-xs font-medium text-foreground">Business WhatsApp</span>
+            <input
+              type="text"
+              value={businessWhatsapp}
+              onChange={(e) => setBusinessWhatsapp(e.target.value)}
+              placeholder="+94 7X XXX XXXX"
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-medium text-foreground">Business Email</span>
+            <input
+              type="email"
+              value={businessEmail}
+              onChange={(e) => setBusinessEmail(e.target.value)}
+              placeholder="hello@yourdomain.com"
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-medium text-foreground">Diagnostic Booking URL</span>
+            <input
+              type="text"
+              value={diagnosticUrl}
+              onChange={(e) => setDiagnosticUrl(e.target.value)}
+              placeholder="https://yourdomain.com/#diagnostic"
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground font-mono"
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1.5">
+          <span className="text-xs font-medium text-foreground">Extra Voice / Guardrail Notes</span>
+          <textarea
+            value={voiceNotes}
+            onChange={(e) => setVoiceNotes(e.target.value)}
+            placeholder="Optional weekly focus, offers to mention, or extra guardrails…"
+            rows={3}
+            className="w-full bg-background border border-border rounded-lg px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground resize-none focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </label>
+      </section>
+
+      <div className="flex items-center justify-end gap-3">
+        <button
+          type="button"
+          onClick={() => void handleSaveAll()}
+          disabled={saving}
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-60"
+        >
+          {saving ? <Spinner size="sm" /> : saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+          <span>{saving ? "Saving…" : saved ? "Saved" : "Save AI settings"}</span>
+        </button>
       </div>
-    </details>
+    </div>
   )
 }

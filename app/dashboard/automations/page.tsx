@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
-import { ArrowLeft, Copy, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import Link from "next/link"
+import { ArrowLeft, Brain, Copy, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { QuickAutomationForm } from "@/components/dashboard/QuickAutomationForm"
-import { AssistantSettings } from "@/components/dashboard/AssistantSettings"
 import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import type { Automation } from "@/lib/types"
 
@@ -164,7 +164,18 @@ export default function AutomationsPage() {
             {!filtered.length && <p className="py-8 text-sm text-muted-foreground">{query ? "No matching replies." : "No replies yet. Add your first keyword and answer above."}</p>}
           </div>}
       </section>
-      <AssistantSettings userId={userId} />
+      <div className="mt-8 flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center gap-3">
+          <Brain className="size-4 text-muted-foreground shrink-0" />
+          <div>
+            <p className="text-sm font-medium">Gemini AI Assistant</p>
+            <p className="text-xs text-muted-foreground">Manage Shadow/Live mode, model, talkativeness &amp; quota guard on its own page.</p>
+          </div>
+        </div>
+        <Link href="/dashboard/ai-assistant" className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+          Open AI Assistant →
+        </Link>
+      </div>
     </>}
   </div>
 }
