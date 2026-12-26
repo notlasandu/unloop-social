@@ -132,6 +132,8 @@ function isRateLimitError(err: any): { rateLimited: boolean; isDaily: boolean } 
   return { rateLimited, isDaily }
 }
 
+const modelsWithoutMinimalThinking = new Set<string>()
+
 async function runStructuredInteraction(
   ai: GoogleGenAI,
   model: string,
@@ -139,22 +141,36 @@ async function runStructuredInteraction(
   maxOutputTokens: number,
   temperature = 0.25,
 ): Promise<StructuredAiReplyResult | null> {
-  const interaction = await ai.interactions.create({
-    model,
-    system_instruction: STATIC_SYSTEM_INSTRUCTION,
-    input: promptInput,
-    generation_config: {
-      temperature,
-      max_output_tokens: maxOutputTokens,
-      ...(/flash-lite/i.test(model) ? { thinking_level: "minimal" as const } : {}),
-    },
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: RESPONSE_JSON_SCHEMA,
-    },
-    store: false,
-  })
+  const callApi = async (useMinimalThinking: boolean) =>
+    ai.interactions.create({
+      model,
+      system_instruction: STATIC_SYSTEM_INSTRUCTION,
+      input: promptInput,
+      generation_config: {
+        temperature,
+        max_output_tokens: maxOutputTokens,
+        ...(useMinimalThinking ? { thinking_level: "minimal" as const } : {}),
+      },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: RESPONSE_JSON_SCHEMA,
+      },
+      store: false,
+    })
+
+  let interaction
+  try {
+    interaction = await callApi(!modelsWithoutMinimalThinking.has(model))
+  } catch (err: any) {
+    const msg = String(err?.message || err || "")
+    if (/thinking_level|thinking level/i.test(msg)) {
+      modelsWithoutMinimalThinking.add(model)
+      interaction = await callApi(false)
+    } else {
+      throw err
+    }
+  }
 
   const rawText = interaction.output_text?.trim()
   if (!rawText) return null
