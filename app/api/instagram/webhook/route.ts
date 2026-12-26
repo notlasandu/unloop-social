@@ -1026,7 +1026,21 @@ export async function POST(request: NextRequest) {
                 )
                 .select("id")
               conv._incomingMid = incomingMid
-              if (!insertErr && event.message?.mid && (!insertedRows || insertedRows.length === 0)) {
+              if (insertErr) {
+                console.error("[webhook] messages upsert error:", insertErr)
+                void supabase.from("webhook_events").insert({
+                  event_type: "webhook_message_save_error",
+                  user_id: user.id,
+                  data: {
+                    conversationId: conv.id,
+                    incomingMid,
+                    message: insertErr.message,
+                    code: insertErr.code || null,
+                    details: insertErr.details || null,
+                    hint: insertErr.hint || null,
+                  },
+                })
+              } else if (event.message?.mid && (!insertedRows || insertedRows.length === 0)) {
                 conv._isDuplicate = true
               }
             }
