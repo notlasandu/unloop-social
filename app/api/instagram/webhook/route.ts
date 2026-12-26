@@ -27,6 +27,7 @@ import { computeEffectiveTalkativeness, normalizePlaybook } from "@/lib/ai-playb
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
+import { normalizeMessageId } from "@/lib/message-id"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -849,12 +850,14 @@ export async function POST(request: NextRequest) {
               }
 
               if (convId) {
-                const echoMid = event.message?.mid || `mid_echo_${Date.now()}_${Math.random()}`
+                const echoMid = event.message?.mid
+                  ? normalizeMessageId(event.message.mid)
+                  : `mid_echo_${Date.now()}_${Math.random()}`
                 const { data: existingBotMsg } = event.message?.mid
                   ? await supabase
                       .from("messages")
                       .select("id, sender_type")
-                      .eq("id", event.message.mid)
+                      .eq("id", echoMid)
                       .maybeSingle()
                   : { data: null }
 
@@ -975,7 +978,9 @@ export async function POST(request: NextRequest) {
             }
 
             if (conv) {
-              const incomingMid = event.message?.mid || `mid_${Date.now()}_${Math.random()}`
+              const incomingMid = event.message?.mid
+                ? normalizeMessageId(event.message.mid)
+                : `mid_${Date.now()}_${Math.random()}`
               await supabase.from("messages").upsert(
                 {
                   id: incomingMid,
@@ -1170,18 +1175,45 @@ export async function POST(request: NextRequest) {
                           (convState?.ai_paused_until && new Date(convState.ai_paused_until).getTime() > Date.now())
 
                         if (!isPaused) {
+                          const dmPlat: "ig" | "fb" = isFb ? "fb" : "ig"
+                          const triggerMid = conv._incomingMid
+
                           await supabase
                             .from("conversations")
-                            .update({ ai_last_trigger_mid: conv._incomingMid })
+                            .update({ ai_last_trigger_mid: triggerMid })
                             .eq("id", conv.id)
+
+                          // Mark seen immediately when the DM arrives
+                          if (aiMode === "live") {
+                            void sendSenderAction(user.access_token, senderId, "mark_seen", dmPlat)
+
+                            // Start typing indicator after a natural 3-7s reading pause
+                            const typingLeadMs = 3000 + Math.floor(Math.random() * 4000)
+                            after(async () => {
+                              await sleep(typingLeadMs)
+                              const { data: latestConv } = await supabase
+                                .from("conversations")
+                                .select("ai_last_trigger_mid, ai_paused_until, ai_playbook_status")
+                                .eq("id", conv.id)
+                                .maybeSingle()
+                              const stillCurrent = latestConv?.ai_last_trigger_mid === triggerMid
+                              const pausedNow =
+                                latestConv?.ai_playbook_status === "escalated" ||
+                                (latestConv?.ai_paused_until &&
+                                  new Date(latestConv.ai_paused_until).getTime() > Date.now())
+                              if (stillCurrent && !pausedNow) {
+                                await sendSenderAction(user.access_token, senderId, "typing_on", dmPlat)
+                              }
+                            })
+                          }
 
                           const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
                           await enqueueDelayedAiDm(
                             {
                               conversationId: conv.id,
                               userId: user.id,
-                              triggerMid: conv._incomingMid,
-                              platform: isFb ? "fb" : "ig",
+                              triggerMid,
+                              platform: dmPlat,
                               recipientId: senderId,
                             },
                             { delaySeconds, requestOrigin: request.nextUrl.origin },
@@ -1241,7 +1273,7 @@ export async function POST(request: NextRequest) {
                           if (result?.ok && conv) {
                             try {
                               await supabase.from("messages").upsert({
-                                id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                                id: result.id ? normalizeMessageId(result.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                                 conversation_id: conv.id,
                                 user_id: user.id,
                                 sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1284,7 +1316,7 @@ export async function POST(request: NextRequest) {
                         if (conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: btnRes?.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: btnRes?.id ? normalizeMessageId(btnRes.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1315,7 +1347,7 @@ export async function POST(request: NextRequest) {
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: result.id ? normalizeMessageId(result.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1363,7 +1395,7 @@ export async function POST(request: NextRequest) {
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: result.id ? normalizeMessageId(result.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1408,7 +1440,7 @@ export async function POST(request: NextRequest) {
                         if (conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: btnRes?.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: btnRes?.id ? normalizeMessageId(btnRes.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1447,7 +1479,7 @@ export async function POST(request: NextRequest) {
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: result.id ? normalizeMessageId(result.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1489,7 +1521,7 @@ export async function POST(request: NextRequest) {
                         if (btnRes?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
-                              id: btnRes.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                              id: btnRes.id ? normalizeMessageId(btnRes.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                               conversation_id: conv.id,
                               user_id: user.id,
                               sender_id: String(isFb ? user.page_id : user.business_account_id),
@@ -1519,7 +1551,7 @@ export async function POST(request: NextRequest) {
                       if (result?.ok && conv) {
                         try {
                           await supabase.from("messages").upsert({
-                            id: result.id || `mid_reply_${Date.now()}_${Math.random()}`,
+                            id: result.id ? normalizeMessageId(result.id) : `mid_reply_${Date.now()}_${Math.random()}`,
                             conversation_id: conv.id,
                             user_id: user.id,
                             sender_id: String(isFb ? user.page_id : user.business_account_id),

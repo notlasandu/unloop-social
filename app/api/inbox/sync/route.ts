@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { normalizeMessageId } from "@/lib/message-id"
 
 type ConvWatermark = {
   id: string
@@ -138,7 +139,7 @@ export async function POST(_request: NextRequest) {
             const fromId = String(msg.from?.id || contactId)
             const isSelf = fromId === igId
             return {
-              id: msg.id,
+              id: normalizeMessageId(msg.id),
               user_id: userId,
               sender_id: fromId,
               sender_username: msg.from?.username || msg.from?.name || (isSelf ? user.username : contactName),
@@ -194,7 +195,7 @@ export async function POST(_request: NextRequest) {
             .map((msg: any) => {
               const isUser = msg.from?.id === pageId
               return {
-                id: msg.id,
+                id: normalizeMessageId(msg.id),
                 user_id: userId,
                 sender_id: msg.from?.id || contactId,
                 sender_username: msg.from?.name || contact.name,

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { normalizeMessageId } from "@/lib/message-id"
 
 /**
  * POST /api/instagram/send-message
@@ -73,7 +74,7 @@ export async function POST(request: NextRequest) {
 
     if (conversation) {
       await supabase.from("messages").insert({
-        id: data.message_id,
+        id: data.message_id ? normalizeMessageId(data.message_id) : `mid_out_${Date.now()}_${Math.random()}`,
         conversation_id: conversation.id,
         user_id,
         sender_id: user_id,

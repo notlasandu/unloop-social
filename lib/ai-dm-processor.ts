@@ -3,6 +3,7 @@ import { generateStructuredAIReply, type ActiveRuleSummary, type AiHistoryTurn }
 import { computeEffectiveTalkativeness, formatBusinessProfile, getPacificDateString, normalizePlaybook } from "./ai-playbooks"
 import { appendRefParam, createTrackedLink, injectTrackedLinks } from "./link-tracking"
 import { sendCardDM, sendSenderAction, sendTextDM } from "./instagram-api"
+import { normalizeMessageId } from "./message-id"
 import { decryptApiKey } from "./secret-crypto"
 import type { DelayedAiDmPayload } from "./qstash"
 
@@ -310,7 +311,8 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
 
   await sendSenderAction(user.access_token, conv.recipient_id, "mark_seen", payload.platform)
   await sendSenderAction(user.access_token, conv.recipient_id, "typing_on", payload.platform)
-  await new Promise((resolve) => setTimeout(resolve, 2500))
+  const typingJitterMs = 1500 + Math.floor(Math.random() * 2500)
+  await new Promise((resolve) => setTimeout(resolve, typingJitterMs))
 
   const sendResult = await sendTextDM(user.access_token, { id: conv.recipient_id }, finalReply, undefined, payload.platform)
   if (!sendResult?.ok) {
@@ -321,7 +323,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   await Promise.all([
     supabase.from("messages").upsert(
       {
-        id: sendResult.id || `mid_ai_${Date.now()}_${Math.random()}`,
+        id: sendResult.id ? normalizeMessageId(sendResult.id) : `mid_ai_${Date.now()}_${Math.random()}`,
         conversation_id: conv.id,
         user_id: user.id,
         sender_id: String(user.business_account_id || user.id),

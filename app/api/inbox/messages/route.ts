@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { normalizeMessageId } from "@/lib/message-id"
 
 const DEFAULT_LIMIT = 40
 const MAX_LIMIT = 100
@@ -33,8 +34,23 @@ export async function GET(request: NextRequest) {
         const list = rows || []
         const hasMore = list.length > limit
         const pageDesc = hasMore ? list.slice(0, limit) : list
-        const items = pageDesc.reverse()
-        const nextCursor = hasMore ? items[0]?.created_at ?? null : null
+        const nextCursor = hasMore ? pageDesc[pageDesc.length - 1]?.created_at ?? null : null
+
+        // Deduplicate legacy rows where webhook (`ig_dm_item:...`) and sync
+        // (`new_ig_dm_item:...`) stored the same IGMessageID under two raw IDs.
+        const seen = new Map<string, (typeof pageDesc)[number]>()
+        for (const row of pageDesc.reverse()) {
+            const canonicalId = normalizeMessageId(row.id)
+            const prev = seen.get(canonicalId)
+            if (!prev) {
+                seen.set(canonicalId, row)
+            } else if (prev.sender_type === "contact" && row.sender_type !== "contact") {
+                seen.set(canonicalId, row)
+            } else if (!prev.attachments && row.attachments) {
+                seen.set(canonicalId, row)
+            }
+        }
+        const items = Array.from(seen.values())
 
         if (request.nextUrl.searchParams.get("paginated") === "true") {
             return NextResponse.json({ items, nextCursor, hasMore })

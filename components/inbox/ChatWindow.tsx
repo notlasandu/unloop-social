@@ -17,7 +17,8 @@ import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { readCache, writeCache } from "@/lib/client-cache"
+import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
+import { normalizeMessageId } from "@/lib/message-id"
 import type { Conversation, Message } from "@/types/db"
 
 interface ChatWindowProps {
@@ -27,6 +28,7 @@ interface ChatWindowProps {
   recipientName: string | null
   platform?: "instagram" | "facebook"
   userId: string
+  liveMessage?: Message | null
   onBack?: () => void
   onConversationPatch?: (patch: Partial<Conversation>) => void
 }
@@ -46,6 +48,7 @@ export function ChatWindow({
   recipientName,
   platform = "instagram",
   userId,
+  liveMessage,
   onBack,
   onConversationPatch,
 }: ChatWindowProps) {
@@ -82,6 +85,9 @@ export function ChatWindow({
       const data = await res.json()
       if (res.ok && data?.conversation && onConversationPatch) {
         onConversationPatch(data.conversation)
+        invalidateCache(`inbox_convs_${userId}_all`)
+        invalidateCache(`inbox_convs_${userId}_needs_you`)
+        invalidateCache(`inbox_convs_${userId}_${platform}`)
       } else if (!res.ok) {
         toast.error(data?.error || "Failed to update AI status")
       }
@@ -137,6 +143,38 @@ export function ChatWindow({
 
     fetchMessages()
   }, [conversationId])
+
+  useEffect(() => {
+    if (!liveMessage || !conversationId || liveMessage.conversation_id !== conversationId) return
+
+    const canonicalIncoming = normalizeMessageId(liveMessage.id)
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === liveMessage.id || normalizeMessageId(m.id) === canonicalIncoming)) {
+        return prev
+      }
+
+      let next: Message[]
+      const tempIdx = prev.findIndex(
+        (m) =>
+          m.id.startsWith("temp_") &&
+          m.sender_type === liveMessage.sender_type &&
+          m.content === liveMessage.content,
+      )
+      if (tempIdx !== -1) {
+        next = [...prev]
+        next[tempIdx] = liveMessage
+      } else {
+        next = [...prev, liveMessage]
+      }
+
+      writeCache(`inbox_msgs_${conversationId}`, {
+        items: next,
+        hasMore: hasOlder,
+        nextCursor: oldestCursor,
+      })
+      return next
+    })
+  }, [liveMessage, conversationId])
 
   const handleLoadOlder = async () => {
     if (!conversationId || !oldestCursor || loadingOlder) return
@@ -445,7 +483,14 @@ export function ChatWindow({
                         )}
                       >
                         {msg.sender_type === "bot" && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-black/20 px-1.5 py-0.5 text-[9px] font-semibold">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-semibold",
+                              isMe
+                                ? "bg-primary-foreground/15 text-primary-foreground"
+                                : "bg-background text-foreground"
+                            )}
+                          >
                             <Bot className="w-2.5 h-2.5" aria-hidden="true" /> AI/Rule
                           </span>
                         )}

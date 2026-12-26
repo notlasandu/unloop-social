@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { normalizeMessageId } from "@/lib/message-id"
 
 export async function POST(request: NextRequest) {
     try {
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
         const snippet = (message || "[Attachment]").slice(0, 150)
         if (conv) {
             await supabase.from("messages").insert({
-                id: data.message_id || `mid_out_${Date.now()}_${Math.random()}`,
+                id: data.message_id ? normalizeMessageId(data.message_id) : `mid_out_${Date.now()}_${Math.random()}`,
                 conversation_id: conv.id,
                 user_id: userId,
                 sender_id: user.page_id || user.business_account_id,

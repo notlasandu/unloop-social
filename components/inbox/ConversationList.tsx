@@ -7,7 +7,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { InboxTabSwitcher } from "@/components/inbox/InboxTabSwitcher"
 import { cn } from "@/lib/utils"
-import { readCache, writeCache } from "@/lib/client-cache"
+import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import type { Conversation, InboxPlatform } from "@/types/db"
 
 interface ConversationListProps {
@@ -16,6 +16,7 @@ interface ConversationListProps {
   onSelect: (conv: Conversation) => void
   activeTab: "dm" | "comments"
   onTabChange: (tab: "dm" | "comments") => void
+  liveConversation?: Conversation | null
 }
 
 function formatSmartTime(iso: string): string {
@@ -51,6 +52,7 @@ export function ConversationList({
   onSelect,
   activeTab,
   onTabChange,
+  liveConversation,
 }: ConversationListProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
@@ -129,6 +131,25 @@ export function ConversationList({
     }, searchQuery ? 250 : 0)
     return () => clearTimeout(timer)
   }, [userId, platformFilter, searchQuery])
+
+  useEffect(() => {
+    if (!liveConversation || !userId) return
+    setConversations((prev) => {
+      const idx = prev.findIndex((c) => c.id === liveConversation.id)
+      const updated =
+        idx === -1
+          ? [liveConversation, ...prev]
+          : prev.map((c, i) => (i === idx ? { ...c, ...liveConversation } : c))
+      return updated.sort((a, b) => {
+        const ta = a.last_message_at ? Date.parse(a.last_message_at) : 0
+        const tb = b.last_message_at ? Date.parse(b.last_message_at) : 0
+        return tb - ta
+      })
+    })
+    invalidateCache(`inbox_convs_${userId}_all`)
+    invalidateCache(`inbox_convs_${userId}_needs_you`)
+    invalidateCache(`inbox_convs_${userId}_${liveConversation.platform}`)
+  }, [liveConversation, userId])
 
   const handleRefresh = async () => {
     setIsRefreshing(true)

@@ -7,8 +7,9 @@ import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ConversationList } from "@/components/inbox/ConversationList"
 import { ChatWindow } from "@/components/inbox/ChatWindow"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
-import type { Conversation } from "@/types/db"
+import type { Conversation, Message } from "@/types/db"
 
 const CommentsView = dynamic(
   () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
@@ -19,7 +20,54 @@ export default function InboxPage() {
   const { userId, isLoading } = useInstagramSession()
   const [activeTab, setActiveTab] = useState<"dm" | "comments">("dm")
   const [selectedConv, setSelectedConv] = useState<Conversation | null>(null)
+  const [liveMessage, setLiveMessage] = useState<Message | null>(null)
+  const [liveConversation, setLiveConversation] = useState<Conversation | null>(null)
   const mobileViewport = useVisualViewport(activeTab === "dm" && Boolean(selectedConv))
+
+  // Real-time WebSocket subscription scoped strictly to /dashboard/inbox (DM tab)
+  useEffect(() => {
+    if (!userId || activeTab !== "dm") return
+
+    const supabase = getSupabaseBrowserClient()
+    const channel = supabase
+      .channel(`inbox-live-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const msg = payload.new as Message
+          if (msg?.id) setLiveMessage(msg)
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "conversations",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+            const conv = payload.new as Conversation
+            if (conv?.id) {
+              setLiveConversation(conv)
+              setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, ...conv } : prev))
+            }
+          }
+        },
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [userId, activeTab])
 
   useEffect(() => {
     if (!userId || typeof window === "undefined") return
@@ -62,6 +110,7 @@ export default function InboxPage() {
               onSelect={setSelectedConv}
               activeTab={activeTab}
               onTabChange={setActiveTab}
+              liveConversation={liveConversation}
             />
           </div>
 
@@ -86,6 +135,7 @@ export default function InboxPage() {
               recipientId={selectedConv?.recipient_id?.toString()}
               platform={selectedConv?.platform}
               userId={userId}
+              liveMessage={liveMessage}
               onBack={() => setSelectedConv(null)}
               onConversationPatch={(patch) =>
                 setSelectedConv((prev) => (prev ? { ...prev, ...patch } : prev))
