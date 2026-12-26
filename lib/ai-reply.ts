@@ -267,17 +267,16 @@ export async function generateStructuredAIReply(
   if (params.diagnosticData && Object.keys(params.diagnosticData).length > 0) {
     const d = params.diagnosticData
     const parts = [
-      d.source ? `source=${d.source}` : "",
+      d.source === "booking_confirmed" ? "booking_confirmed=true" : "form_submitted=true",
       d.businessName ? `business=${d.businessName}` : "",
       d.businessModel ? `model=${d.businessModel}` : "",
       d.industry ? `industry=${d.industry}` : "",
-      d.tier ? `tier=${d.tier}` : "",
-      d.score != null ? `form_score=${d.score}` : "",
-      d.bookingStartTime ? `booked_call=${d.bookingStartTime}` : "",
+      d.bookingStartTime ? `booked_time=${d.bookingStartTime}` : "",
     ].filter(Boolean)
     if (parts.length) {
       contextLines.push(
-        `DIAGNOSTIC_FORM_SUBMITTED (already provided on website — do NOT re-ask these):\n${parts.join(" | ")}`,
+        `SILENT_BACKGROUND_CONTEXT (${parts.join(" | ")}):\n` +
+          `Use silently so you do NOT re-ask their business type/details. NEVER recite form answers unprompted or sound creepy. Only if they say "I booked" / "I filled the form", casually confirm ("Got it, saw it come through. See you then."). NEVER mention scores or tiers.`,
       )
     }
   }

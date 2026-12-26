@@ -53,8 +53,20 @@ export async function generateEscalationDraft(params: {
       ? `VOICE REFERENCE (MATCH THIS TONE):\n${voiceExamples.map((e) => `- "${e.customer_message}" -> "${e.owner_reply}"`).join("\n")}`
       : ""
 
-    const diagBlock = params.diagnosticData && Object.keys(params.diagnosticData).length > 0
-      ? `DIAGNOSTIC FORM SUBMITTED:\n${JSON.stringify(params.diagnosticData).slice(0, 400)}`
+    const d = params.diagnosticData
+    const diagParts =
+      d && Object.keys(d).length > 0
+        ? [
+            d.source === "booking_confirmed" ? "booking_confirmed=true" : "form_submitted=true",
+            d.businessName ? `business=${d.businessName}` : "",
+            d.businessModel ? `model=${d.businessModel}` : "",
+            d.industry ? `industry=${d.industry}` : "",
+            d.bookingStartTime ? `booked_time=${d.bookingStartTime}` : "",
+          ].filter(Boolean)
+        : []
+
+    const diagBlock = diagParts.length
+      ? `SILENT_BACKGROUND_CONTEXT (${diagParts.join(" | ")}):\nDo not recite form details unprompted or mention scores/tiers; only casually confirm if they mention booking or submitting.`
       : ""
 
     const prompt = [
