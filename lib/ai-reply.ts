@@ -100,27 +100,27 @@ function buildTalkativenessRule(
     return {
       instruction:
         "MODE = CASUAL_CLOSE: Reply in 1 short, composed sentence (5-14 words). Acknowledge politely and DO NOT ask business, order volume, or bottleneck questions.",
-      maxOutputTokens: 90,
+      maxOutputTokens: 220,
     }
   }
   if (level === 1) {
     return {
       instruction:
         "TALKATIVENESS = BRIEF (1): 1 crisp sentence (8-18 words). Fast-track to the next step or URL. Max 1 question.",
-      maxOutputTokens: 120,
+      maxOutputTokens: 260,
     }
   }
   if (level === 3) {
     return {
       instruction:
         "TALKATIVENESS = CONVERSATIONAL (3): 2 short sentences (~25-45 words). Brief acknowledgment + max 1 clear question.",
-      maxOutputTokens: 200,
+      maxOutputTokens: 480,
     }
   }
   return {
     instruction:
       "TALKATIVENESS = BALANCED (2): 1-2 crisp sentences (~15-30 words). Brief acknowledgment + max 1 clear question.",
-    maxOutputTokens: 160,
+    maxOutputTokens: 380,
   }
 }
 
@@ -141,14 +141,14 @@ async function runStructuredInteraction(
   maxOutputTokens: number,
   temperature = 0.25,
 ): Promise<StructuredAiReplyResult | null> {
-  const callApi = async (useMinimalThinking: boolean) =>
+  const callApi = async (useMinimalThinking: boolean, tokenCap = maxOutputTokens) =>
     ai.interactions.create({
       model,
       system_instruction: STATIC_SYSTEM_INSTRUCTION,
       input: promptInput,
       generation_config: {
         temperature,
-        max_output_tokens: maxOutputTokens,
+        max_output_tokens: tokenCap,
         ...(useMinimalThinking ? { thinking_level: "minimal" as const } : {}),
       },
       response_format: {
@@ -159,9 +159,10 @@ async function runStructuredInteraction(
       store: false,
     })
 
+  const useMinimal = !modelsWithoutMinimalThinking.has(model)
   let interaction
   try {
-    interaction = await callApi(!modelsWithoutMinimalThinking.has(model))
+    interaction = await callApi(useMinimal)
   } catch (err: any) {
     const msg = String(err?.message || err || "")
     if (/thinking_level|thinking level/i.test(msg)) {
@@ -172,9 +173,18 @@ async function runStructuredInteraction(
     }
   }
 
-  const rawText = interaction.output_text?.trim()
+  let rawText = interaction.output_text?.trim()
   if (!rawText) return null
-  const parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
+  let parsed: Omit<StructuredAiReplyResult, "tokensUsed">
+  try {
+    parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
+  } catch {
+    // Retry once with higher output token cap in case JSON truncated mid-string
+    interaction = await callApi(!modelsWithoutMinimalThinking.has(model), Math.max(maxOutputTokens, 768))
+    rawText = interaction.output_text?.trim()
+    if (!rawText) return null
+    parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
+  }
   const tokensUsed = interaction.usage?.total_tokens ?? 0
 
   return {
