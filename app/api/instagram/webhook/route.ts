@@ -981,21 +981,27 @@ export async function POST(request: NextRequest) {
               const incomingMid = event.message?.mid
                 ? normalizeMessageId(event.message.mid)
                 : `mid_${Date.now()}_${Math.random()}`
-              await supabase.from("messages").upsert(
-                {
-                  id: incomingMid,
-                  conversation_id: conv.id,
-                  user_id: user.id,
-                  sender_id: senderId,
-                  sender_username: "User",
-                  content: triggerValue,
-                  platform: dmPlatform,
-                  sender_type: "contact",
-                  is_from_instagram: !isFb,
-                },
-                { onConflict: "id", ignoreDuplicates: true },
-              )
+              const { data: insertedRows, error: insertErr } = await supabase
+                .from("messages")
+                .upsert(
+                  {
+                    id: incomingMid,
+                    conversation_id: conv.id,
+                    user_id: user.id,
+                    sender_id: senderId,
+                    sender_username: "User",
+                    content: triggerValue,
+                    platform: dmPlatform,
+                    sender_type: "contact",
+                    is_from_instagram: !isFb,
+                  },
+                  { onConflict: "id", ignoreDuplicates: true },
+                )
+                .select("id")
               conv._incomingMid = incomingMid
+              if (!insertErr && event.message?.mid && (!insertedRows || insertedRows.length === 0)) {
+                conv._isDuplicate = true
+              }
             }
           } catch (err) {
             console.error("[webhook] Failed to save incoming message", err)
@@ -1005,6 +1011,10 @@ export async function POST(request: NextRequest) {
 
           // Always ensure incoming message is persisted immediately so no events are lost
           const conv: any = await incomingSaved
+          if (conv?._isDuplicate) {
+            console.log(`[webhook] ⏭️ Skipping duplicate DM webhook ${conv._incomingMid}`)
+            continue
+          }
 
           try {
           // ---------- Match automation ----------

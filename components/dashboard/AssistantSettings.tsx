@@ -22,12 +22,17 @@ interface GeminiModelOption {
   description: string
   inputTokenLimit?: number
   outputTokenLimit?: number
+  isDecisionModel?: boolean
 }
 
 const DEFAULT_GEMINI_MODELS: GeminiModelOption[] = [
   { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", description: "Recommended Free Tier (15 RPM · 500 RPD · 250K TPM)" },
+  { id: "gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite", description: "Great 429 fallback / shadow · Free Tier (15 RPM · 500 RPD · 250K TPM)" },
+  { id: "gemma-4-31b-it", displayName: "Gemma 4 31B", description: "High RPD fallback · Free Tier (30 RPM · 14.4K RPD · 16K TPM)" },
   { id: "gemini-helium", displayName: "Gemini Helium", description: "Higher reasoning · Free Tier (5 RPM · 20 RPD)" },
   { id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", description: "Fast general-purpose · Free Tier (5 RPM · 20 RPD)" },
+  { id: "gemini-decision-2", displayName: "Gemini Decision 2", description: "Zero-output-token pre-router (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true },
+  { id: "gemini-decision-1", displayName: "Gemini Decision 1", description: "Zero-output-token pre-router (200 RPM · 10K RPD · 50K TPM)", isDecisionModel: true },
 ]
 
 const TALKATIVENESS_LABELS: Record<number, { title: string; hint: string }> = {
@@ -46,6 +51,9 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [hasApiKey, setHasApiKey] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
   const [aiModel, setAiModel] = useState("gemini-3.5-flash-lite")
+  const [aiDecisionModel, setAiDecisionModel] = useState("")
+  const [aiFallbackModel, setAiFallbackModel] = useState("")
+  const [aiShadowModel, setAiShadowModel] = useState("")
   const [modelOptions, setModelOptions] = useState<GeminiModelOption[]>(DEFAULT_GEMINI_MODELS)
   const [refreshingModels, setRefreshingModels] = useState(false)
   const [modelRefreshError, setModelRefreshError] = useState("")
@@ -67,6 +75,9 @@ export function AssistantSettings({ userId }: { userId: string }) {
     setAiMode((data.ai_mode as AiMode) || (data.enabled ? "live" : "off"))
     setHasApiKey(Boolean(data.has_api_key))
     setAiModel(data.ai_model || "gemini-3.5-flash-lite")
+    setAiDecisionModel(data.ai_decision_model ?? "")
+    setAiFallbackModel(data.ai_fallback_model ?? "")
+    setAiShadowModel(data.ai_shadow_model ?? "")
     setVoiceNotes(data.ai_voice_notes ?? "")
     setColdDmEnabled(data.ai_cold_dm_enabled ?? true)
     setDelayMin(data.ai_delay_min_sec ?? 15)
@@ -141,6 +152,8 @@ export function AssistantSettings({ userId }: { userId: string }) {
     }
   }
 
+  const textModels = modelOptions.filter((m) => !m.isDecisionModel && !/decision/i.test(m.id))
+  const decisionModels = modelOptions.filter((m) => m.isDecisionModel || /decision/i.test(m.id))
   const selectedModelMeta = modelOptions.find((m) => m.id === aiModel)
 
   const handleSaveAll = async () => {
@@ -148,6 +161,9 @@ export function AssistantSettings({ userId }: { userId: string }) {
     await persistUpdate({
       ai_mode: aiMode,
       ai_model: aiModel,
+      ai_decision_model: aiDecisionModel,
+      ai_fallback_model: aiFallbackModel,
+      ai_shadow_model: aiShadowModel,
       ai_voice_notes: voiceNotes,
       ai_cold_dm_enabled: coldDmEnabled,
       ai_delay_min_sec: delayMin,
@@ -312,8 +328,8 @@ export function AssistantSettings({ userId }: { userId: string }) {
               onChange={(e) => setAiModel(e.target.value)}
               className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              {!modelOptions.some((m) => m.id === aiModel) && <option value={aiModel}>{aiModel} (Saved)</option>}
-              {modelOptions.map((m) => (
+              {!textModels.some((m) => m.id === aiModel) && <option value={aiModel}>{aiModel} (Saved)</option>}
+              {textModels.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.displayName} ({m.id})
                 </option>
@@ -326,6 +342,74 @@ export function AssistantSettings({ userId }: { userId: string }) {
               </p>
             )}
             {modelRefreshError && <p className="text-[11px] text-amber-500">{modelRefreshError}</p>}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-border/60">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Fallback Model (on 429)</label>
+            <select
+              value={aiFallbackModel}
+              onChange={(e) => setAiFallbackModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">None (No fallback)</option>
+              {aiFallbackModel && !textModels.some((m) => m.id === aiFallbackModel) && (
+                <option value={aiFallbackModel}>{aiFallbackModel} (Saved)</option>
+              )}
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Auto-used when Primary Model hits rate/daily limits.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Decision Pre-Router</label>
+            <select
+              value={aiDecisionModel}
+              onChange={(e) => setAiDecisionModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Off (Single-call mode)</option>
+              {aiDecisionModel && !decisionModels.some((m) => m.id === aiDecisionModel) && (
+                <option value={aiDecisionModel}>{aiDecisionModel} (Saved)</option>
+              )}
+              {decisionModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Filters spam/escalations before calling the Primary Model.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">Shadow Mode Model</label>
+            <select
+              value={aiShadowModel}
+              onChange={(e) => setAiShadowModel(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Same as Primary Model</option>
+              {aiShadowModel && !textModels.some((m) => m.id === aiShadowModel) && (
+                <option value={aiShadowModel}>{aiShadowModel} (Saved)</option>
+              )}
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.id})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Separate model for Shadow drafts to preserve Live quota.
+            </p>
           </div>
         </div>
       </section>

@@ -15,6 +15,8 @@ export interface ActiveRuleSummary {
 export interface StructuredAiReplyInput {
   apiKey?: string | null
   model?: string | null
+  decisionModel?: string | null
+  fallbackModel?: string | null
   ownerName?: string | null
   businessWhatsapp?: string | null
   businessEmail?: string | null
@@ -112,6 +114,87 @@ function buildTalkativenessRule(level: 1 | 2 | 3): { instruction: string; maxOut
   }
 }
 
+function isRateLimitError(err: any): { rateLimited: boolean; isDaily: boolean } {
+  const msg = String(err?.message || err || "")
+  const status = err?.status || err?.code
+  const rateLimited = status === 429 || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")
+  const isDaily = /per\s*day|daily|rpd|tpd/i.test(msg)
+  return { rateLimited, isDaily }
+}
+
+async function runDecisionPreRouter(
+  ai: GoogleGenAI,
+  decisionModel: string,
+  historyText: string,
+): Promise<{ action: "ignore" | "escalate"; tokensUsed: number } | null> {
+  const modelName = decisionModel.startsWith("models/") ? decisionModel : `models/${decisionModel}`
+  try {
+    const res = await ai.decisions.create({
+      model: modelName,
+      input: `RECENT INSTAGRAM/FACEBOOK DM CONVERSATION:\n${historyText}`,
+      questions: {
+        route: {
+          type: "choice",
+          instructions:
+            "Classify the latest customer message for an account owner's DM assistant. Choose 'reply' for normal business inquiries, greetings, or qualifying answers; 'escalate' for brand collabs, custom quotes/retainers, website audits, or live call/meeting pings; 'ignore' only for spam, trolls, gibberish, or pure emoji reactions.",
+          criteria: {
+            reply: "Normal DM, greeting, question, or business/order reply that the assistant should handle.",
+            escalate: "Requires the human owner directly (collab, custom pricing/retainer, live call/meeting, or complex request).",
+            ignore: "Spam, troll, gibberish, or reaction-only message requiring no response.",
+          },
+        },
+      },
+    })
+
+    const ans = res.answers?.route
+    const tokensUsed = res.usage?.total_tokens ?? 0
+    if (ans && ans.type === "choice" && ans.confidence >= 0.75) {
+      if (ans.choice === "ignore" || ans.choice === "escalate") {
+        return { action: ans.choice, tokensUsed }
+      }
+    }
+  } catch (err: any) {
+    console.warn("[ai-reply] Decision pre-router skipped:", String(err?.message || err || "").slice(0, 140))
+  }
+  return null
+}
+
+async function runStructuredInteraction(
+  ai: GoogleGenAI,
+  model: string,
+  promptInput: string,
+  maxOutputTokens: number,
+): Promise<StructuredAiReplyResult | null> {
+  const interaction = await ai.interactions.create({
+    model,
+    system_instruction: STATIC_SYSTEM_INSTRUCTION,
+    input: promptInput,
+    generation_config: {
+      temperature: 0.3,
+      max_output_tokens: maxOutputTokens,
+      thinking_level: "minimal",
+    },
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: RESPONSE_JSON_SCHEMA,
+    },
+    store: false,
+  })
+
+  const rawText = interaction.output_text?.trim()
+  if (!rawText) return null
+  const parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
+  const tokensUsed = interaction.usage?.total_tokens ?? 0
+
+  return {
+    ...parsed,
+    reply: parsed.reply?.trim(),
+    reason: (parsed.reason || "").trim().slice(0, 120),
+    tokensUsed,
+  }
+}
+
 export async function generateStructuredAIReply(
   params: StructuredAiReplyInput,
 ): Promise<StructuredAiReplyResult | null> {
@@ -166,42 +249,54 @@ export async function generateStructuredAIReply(
 
   const promptInput = `${contextLines.join("\n\n")}\n\nRECENT CONVERSATION:\n${historyText}\n\nReturn JSON only.`
 
-  try {
-    const ai = new GoogleGenAI({ apiKey })
-    const interaction = await ai.interactions.create({
-      model,
-      system_instruction: STATIC_SYSTEM_INSTRUCTION,
-      input: promptInput,
-      generation_config: {
-        temperature: 0.3,
-        max_output_tokens: talkRule.maxOutputTokens,
-        thinking_level: "minimal",
-      },
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: RESPONSE_JSON_SCHEMA,
-      },
-      store: false,
-    })
+  const ai = new GoogleGenAI({ apiKey })
 
-    const rawText = interaction.output_text?.trim()
-    if (!rawText) return null
-    const parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
-    const tokensUsed = interaction.usage?.total_tokens ?? 0
-
-    return {
-      ...parsed,
-      reply: parsed.reply?.trim(),
-      reason: (parsed.reason || "").trim().slice(0, 120),
-      tokensUsed,
+  // Step 1: Optional zero-output-token Decision pre-router (configured in Assistant Settings)
+  const decisionModel = params.decisionModel?.trim()
+  if (decisionModel && historyText) {
+    const decision = await runDecisionPreRouter(ai, decisionModel, historyText)
+    if (decision) {
+      return {
+        action: decision.action,
+        playbook_state: "detour",
+        lang: "singlish",
+        reason: `Decision router (${decisionModel}): ${decision.action}`,
+        tokensUsed: decision.tokensUsed,
+      }
     }
+  }
+
+  // Step 2: Primary text generation with optional 429 fallback model
+  try {
+    return await runStructuredInteraction(ai, model, promptInput, talkRule.maxOutputTokens)
   } catch (err: any) {
+    const { rateLimited, isDaily } = isRateLimitError(err)
+    const fallbackModel = params.fallbackModel?.trim()
+
+    if (rateLimited && fallbackModel && fallbackModel !== model) {
+      console.warn(`[ai-reply] ${model} rate-limited; falling back to ${fallbackModel}`)
+      try {
+        return await runStructuredInteraction(ai, fallbackModel, promptInput, talkRule.maxOutputTokens)
+      } catch (fbErr: any) {
+        const fbStatus = isRateLimitError(fbErr)
+        console.error("[ai-reply] Fallback Gemini error:", fbErr?.status || fbErr?.code, String(fbErr?.message || fbErr || "").slice(0, 220))
+        if (fbStatus.rateLimited) {
+          return {
+            action: "ignore",
+            playbook_state: "detour",
+            lang: "singlish",
+            reason: fbStatus.isDaily ? "Gemini daily quota reached" : "Gemini per-minute rate limit",
+            tokensUsed: 0,
+            rateLimited: fbStatus.isDaily ? "daily" : "minute",
+          }
+        }
+        return null
+      }
+    }
+
     const msg = String(err?.message || err || "")
-    const status = err?.status || err?.code
-    console.error("[ai-reply] Gemini error:", status, msg.slice(0, 220))
-    if (status === 429 || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-      const isDaily = /per\s*day|daily|rpd|tpd/i.test(msg)
+    console.error("[ai-reply] Gemini error:", err?.status || err?.code, msg.slice(0, 220))
+    if (rateLimited) {
       return {
         action: "ignore",
         playbook_state: "detour",

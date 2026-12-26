@@ -66,7 +66,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
       .maybeSingle(),
     supabase
       .from("users")
-      .select("id, username, access_token, business_account_id, groq_api_key, ai_model, ai_context, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url, groq_auto_reply_enabled")
+      .select("id, username, access_token, business_account_id, groq_api_key, ai_model, ai_decision_model, ai_fallback_model, ai_shadow_model, ai_context, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url, groq_auto_reply_enabled")
       .eq("id", payload.userId)
       .maybeSingle(),
   ])
@@ -103,6 +103,18 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     quotaExhaustedUntil: user.ai_quota_exhausted_until,
   })
   if (quota.effectiveLevel === 0) return { status: "aborted", detail: quota.throttledReason || "quota_exhausted" }
+
+  // Guard 4: Atomically claim ai_last_trigger_mid so duplicate jobs or QStash retries
+  // for the same triggerMid can never send a second reply.
+  const { data: claimed, error: claimErr } = await supabase
+    .from("conversations")
+    .update({ ai_last_trigger_mid: null })
+    .eq("id", conv.id)
+    .eq("ai_last_trigger_mid", payload.triggerMid)
+    .select("id")
+  if (claimErr || !claimed || claimed.length === 0) {
+    return { status: "aborted", detail: "already_claimed_or_superseded" }
+  }
 
   const historyLimit = quota.effectiveLevel === 1 ? 4 : 6
   const [{ data: recentMsgs }, { data: priorHuman }, { data: lastLink }, { data: activeRules }] = await Promise.all([
@@ -157,9 +169,16 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     (conv.ai_playbook_status === "idle" || !conv.ai_playbook_status) &&
     !activePlaybook
 
+  const activeTextModel =
+    effectiveMode === "shadow" && user.ai_shadow_model?.trim()
+      ? user.ai_shadow_model.trim()
+      : user.ai_model
+
   const aiResult = await generateStructuredAIReply({
     apiKey: decryptApiKey(user.groq_api_key),
-    model: user.ai_model,
+    model: activeTextModel,
+    decisionModel: user.ai_decision_model,
+    fallbackModel: user.ai_fallback_model,
     ownerName: user.username,
     businessWhatsapp: user.ai_business_whatsapp,
     businessEmail: user.ai_business_email,

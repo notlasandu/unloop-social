@@ -44,15 +44,26 @@ export async function GET(request: NextRequest) {
         const name = String(m.name || "")
         const methods: string[] = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : []
         if (EXCLUDED_MODEL_RE.test(name)) return false
-        return methods.includes("generateContent") || methods.includes("createInteraction") || methods.length === 0
+        return (
+          methods.includes("generateContent") ||
+          methods.includes("createInteraction") ||
+          methods.includes("createDecision") ||
+          /decision/i.test(name) ||
+          methods.length === 0
+        )
       })
-      .map((m) => ({
-        id: String(m.name || "").replace(/^models\//, ""),
-        displayName: String(m.displayName || m.name || "").replace(/^models\//, ""),
-        description: String(m.description || "").slice(0, 160),
-        inputTokenLimit: Number(m.inputTokenLimit || 0),
-        outputTokenLimit: Number(m.outputTokenLimit || 0),
-      }))
+      .map((m) => {
+        const id = String(m.name || "").replace(/^models\//, "")
+        const methods: string[] = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : []
+        return {
+          id,
+          displayName: String(m.displayName || m.name || "").replace(/^models\//, ""),
+          description: String(m.description || "").slice(0, 160),
+          inputTokenLimit: Number(m.inputTokenLimit || 0),
+          outputTokenLimit: Number(m.outputTokenLimit || 0),
+          isDecisionModel: methods.includes("createDecision") || /decision/i.test(id),
+        }
+      })
       .sort((a, b) => b.id.localeCompare(a.id))
 
     return NextResponse.json({ models, fetchedAt: new Date().toISOString() })
