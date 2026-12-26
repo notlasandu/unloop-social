@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
       userId: Number(userId),
       apiKey: decryptApiKey(user?.groq_api_key),
       curationModel: user?.ai_curation_model || user?.ai_model,
+      fallbackModel: user?.ai_model,
       embeddingModel: user?.ai_embedding_model,
     })
     return NextResponse.json({ ok: true, ...result })

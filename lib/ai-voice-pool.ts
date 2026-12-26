@@ -12,7 +12,7 @@ export async function embedVoiceText(
   const model = embeddingModel?.trim() || "gemini-embedding-2"
   if (!key || !text.trim()) return null
 
-  const ai = new GoogleGenAI({ apiKey: key })
+  const ai = new GoogleGenAI({ apiKey: key, httpOptions: { timeout: 10000 } })
   const callEmbed = async (targetModel: string) => {
     const res = await ai.models.embedContent({
       model: targetModel,
@@ -94,8 +94,8 @@ const CURATION_SCHEMA = {
 }
 
 /**
- * Mines clean, composed Q->A pairs from the owner's real past DM replies
- * and inserts them as Pending Review (is_active = false) in ai_voice_examples.
+ * Embeds any existing unembedded rows, then mines new clean Q->A pairs
+ * incrementally from the owner's real past DM replies.
  */
 export async function mineVoiceExamplesFromHistory(
   supabase: any,
@@ -103,11 +103,47 @@ export async function mineVoiceExamplesFromHistory(
     userId: number
     apiKey: string | null | undefined
     curationModel?: string | null
+    fallbackModel?: string | null
     embeddingModel?: string | null
   },
-): Promise<{ inserted: number; scannedPairs: number }> {
+): Promise<{ inserted: number; embeddedExisting: number; scannedPairs: number }> {
   const key = params.apiKey || process.env.GEMINI_API_KEY
   if (!key) throw new Error("Gemini API key required to mine voice examples")
+
+  // 1. Embed any existing rows missing embeddings (e.g. seeded directly in DB)
+  let embeddedExisting = 0
+  const { data: unembedded } = await supabase
+    .from("ai_voice_examples")
+    .select("id, customer_message")
+    .eq("user_id", params.userId)
+    .is("embedding", null)
+    .limit(50)
+
+  if (unembedded && unembedded.length > 0) {
+    await Promise.all(
+      unembedded.map(async (row: { id: string; customer_message: string }) => {
+        const vec = await embedVoiceText(key, params.embeddingModel, row.customer_message)
+        if (vec) {
+          await supabase
+            .from("ai_voice_examples")
+            .update({ embedding: toVectorLiteral(vec) })
+            .eq("id", row.id)
+          embeddedExisting++
+        }
+      }),
+    )
+  }
+
+  // 2. Skip pairs already present in ai_voice_examples
+  const { data: existingRows } = await supabase
+    .from("ai_voice_examples")
+    .select("customer_message")
+    .eq("user_id", params.userId)
+    .limit(500)
+
+  const alreadyKnown = new Set<string>(
+    (existingRows || []).map((r: any) => String(r.customer_message || "").toLowerCase().trim().slice(0, 80)),
+  )
 
   const { data: rows, error } = await supabase
     .from("messages")
@@ -130,8 +166,8 @@ export async function mineVoiceExamplesFromHistory(
 
     const prev = lastByConv.get(r.conversation_id)
     if (r.sender_type === "user" && prev?.sender_type === "contact") {
-      const normKey = prev.content.toLowerCase().slice(0, 80)
-      if (!seenCustomer.has(normKey) && text.length >= 6) {
+      const normKey = prev.content.toLowerCase().trim().slice(0, 80)
+      if (!seenCustomer.has(normKey) && !alreadyKnown.has(normKey) && text.length >= 6) {
         seenCustomer.add(normKey)
         candidates.push({ customer: prev.content, owner: text })
       }
@@ -139,14 +175,15 @@ export async function mineVoiceExamplesFromHistory(
     lastByConv.set(r.conversation_id, { sender_type: r.sender_type, content: text })
   }
 
-  if (candidates.length === 0) return { inserted: 0, scannedPairs: 0 }
+  if (candidates.length === 0) return { inserted: 0, embeddedExisting, scannedPairs: 0 }
 
-  const batch = candidates.slice(-45)
+  const batch = candidates.slice(-25)
   const curationModel = params.curationModel?.trim() || "gemini-3.8-flash"
-  const ai = new GoogleGenAI({ apiKey: key })
+  const fallbackModel = params.fallbackModel?.trim()
+  const ai = new GoogleGenAI({ apiKey: key, httpOptions: { timeout: 25000 } })
 
   const prompt = [
-    "Select up to 18 of the best, most composed, natural Instagram DM Q->A pairs that represent the account owner's authentic voice.",
+    "Select up to 12 of the best, most composed, natural Instagram DM Q->A pairs that represent the account owner's authentic voice.",
     "Rules:",
     "- Exclude pairs with laughs ('haha', 'hehe', 'lol'), street slang, broken fragments, or one-word 'ok' replies.",
     "- Redact any personal phone numbers, emails, or full person names with [PHONE], [EMAIL], or [NAME].",
@@ -155,16 +192,29 @@ export async function mineVoiceExamplesFromHistory(
     batch.map((c, i) => `${i + 1}. Customer: ${JSON.stringify(c.customer)} -> Owner: ${JSON.stringify(c.owner)}`).join("\n"),
   ].join("\n\n")
 
-  const interaction = await ai.interactions.create({
-    model: curationModel,
-    input: prompt,
-    generation_config: {
-      temperature: 0.2,
-      max_output_tokens: 4096,
-    },
-    response_format: { type: "text", mime_type: "application/json", schema: CURATION_SCHEMA },
-    store: false,
-  })
+  const callCurate = (modelId: string) =>
+    ai.interactions.create({
+      model: modelId,
+      input: prompt,
+      generation_config: {
+        temperature: 0.2,
+        max_output_tokens: 4096,
+      },
+      response_format: { type: "text", mime_type: "application/json", schema: CURATION_SCHEMA },
+      store: false,
+    })
+
+  let interaction
+  try {
+    interaction = await callCurate(curationModel)
+  } catch (err: any) {
+    if (fallbackModel && fallbackModel !== curationModel) {
+      console.warn(`[voice-pool/mine] ${curationModel} failed (${String(err?.message || err).slice(0, 120)}); falling back to ${fallbackModel}`)
+      interaction = await callCurate(fallbackModel)
+    } else {
+      throw err
+    }
+  }
 
   const rawJson = (interaction.output_text || "").trim()
   let parsed: {
@@ -208,5 +258,5 @@ export async function mineVoiceExamplesFromHistory(
     inserted = rowsToInsert.length
   }
 
-  return { inserted, scannedPairs: candidates.length }
+  return { inserted, embeddedExisting, scannedPairs: candidates.length }
 }

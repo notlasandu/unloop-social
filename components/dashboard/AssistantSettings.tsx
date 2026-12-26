@@ -227,7 +227,12 @@ export function AssistantSettings({ userId }: { userId: string }) {
       if (!res.ok) {
         setVoiceStatusMsg(data?.error || "Failed to mine past DMs")
       } else {
-        setVoiceStatusMsg(`Scanned ${data.scannedPairs ?? 0} pairs · added ${data.inserted ?? 0} for review`)
+        const parts = [
+          data.embeddedExisting ? `embedded ${data.embeddedExisting} existing` : "",
+          `scanned ${data.scannedPairs ?? 0} new pairs`,
+          `added ${data.inserted ?? 0} for review`,
+        ].filter(Boolean)
+        setVoiceStatusMsg(parts.join(" · "))
         const listRes = await fetch(`/api/ai/voice-pool?userId=${userId}`)
         const listData = await listRes.json()
         if (listRes.ok && Array.isArray(listData?.examples)) setVoiceExamples(listData.examples)
