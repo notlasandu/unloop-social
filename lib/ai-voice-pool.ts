@@ -141,12 +141,12 @@ export async function mineVoiceExamplesFromHistory(
 
   if (candidates.length === 0) return { inserted: 0, scannedPairs: 0 }
 
-  const batch = candidates.slice(-55)
+  const batch = candidates.slice(-45)
   const curationModel = params.curationModel?.trim() || "gemini-3.8-flash"
   const ai = new GoogleGenAI({ apiKey: key })
 
   const prompt = [
-    "Select up to 25 of the best, most composed, natural Instagram DM Q->A pairs that represent the account owner's authentic voice.",
+    "Select up to 18 of the best, most composed, natural Instagram DM Q->A pairs that represent the account owner's authentic voice.",
     "Rules:",
     "- Exclude pairs with laughs ('haha', 'hehe', 'lol'), street slang, broken fragments, or one-word 'ok' replies.",
     "- Redact any personal phone numbers, emails, or full person names with [PHONE], [EMAIL], or [NAME].",
@@ -158,38 +158,51 @@ export async function mineVoiceExamplesFromHistory(
   const interaction = await ai.interactions.create({
     model: curationModel,
     input: prompt,
-    generation_config: { temperature: 0.2, max_output_tokens: 2200 },
+    generation_config: {
+      temperature: 0.2,
+      max_output_tokens: 4096,
+      thinking_level: "minimal",
+    },
     response_format: { type: "text", mime_type: "application/json", schema: CURATION_SCHEMA },
     store: false,
   })
 
-  const parsed = JSON.parse(interaction.output_text?.trim() || "{}") as {
+  const rawJson = (interaction.output_text || "").trim()
+  let parsed: {
     examples?: Array<{
       customer_message: string
       owner_reply: string
       intent_category: string
       lang: string
     }>
+  } = {}
+  try {
+    parsed = JSON.parse(rawJson)
+  } catch (parseErr) {
+    console.error("[voice-pool/mine] Malformed JSON from curation model:", rawJson.slice(0, 400))
+    throw parseErr
   }
 
   const selected = parsed.examples || []
+  const rowsToInsert = await Promise.all(
+    selected
+      .filter((item) => item?.customer_message?.trim() && item?.owner_reply?.trim())
+      .map(async (item) => {
+        const vec = await embedVoiceText(key, params.embeddingModel, item.customer_message)
+        return {
+          user_id: params.userId,
+          intent_category: item.intent_category || "business_reply",
+          lang: item.lang === "en" ? "en" : "singlish",
+          customer_message: item.customer_message.trim(),
+          owner_reply: item.owner_reply.trim(),
+          embedding: vec ? toVectorLiteral(vec) : null,
+          source: "mined",
+          is_active: false, // Pending user review in Assistant Settings
+        }
+      }),
+  )
+
   let inserted = 0
-  const rowsToInsert: any[] = []
-
-  for (const item of selected) {
-    const vec = await embedVoiceText(key, params.embeddingModel, item.customer_message)
-    rowsToInsert.push({
-      user_id: params.userId,
-      intent_category: item.intent_category || "business_reply",
-      lang: item.lang === "en" ? "en" : "singlish",
-      customer_message: item.customer_message.trim(),
-      owner_reply: item.owner_reply.trim(),
-      embedding: vec ? toVectorLiteral(vec) : null,
-      source: "mined",
-      is_active: false, // Pending user review in Assistant Settings
-    })
-  }
-
   if (rowsToInsert.length > 0) {
     const { error: insertErr } = await supabase.from("ai_voice_examples").insert(rowsToInsert)
     if (insertErr) throw new Error(insertErr.message)
