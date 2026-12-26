@@ -34,11 +34,11 @@ export default function SettingsPage() {
       if (!cached.stale) return
     }
     fetch(`/api/business-profile?userId=${userId}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const next = data.knowledge ?? {}
-        setKnowledge(next)
-        writeCache(cacheKey, next)
+      .then(async (res) => {
+        const data = await res.json()
+        if (!res.ok || !data?.knowledge) return
+        setKnowledge(data.knowledge)
+        writeCache(cacheKey, data.knowledge)
       })
       .finally(() => setLoading(false))
   }, [userId])

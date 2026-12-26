@@ -88,14 +88,15 @@ export function AssistantSettings({ userId }: { userId: string }) {
 
     const cacheKey = `ai_settings_${userId}`
     const cached = readCache<any>(cacheKey, 60_000)
-    if (cached.data) {
+    if (cached.data && !cached.data.error) {
       hydrate(cached.data)
       setLoading(false)
       if (!cached.stale) return
     }
     fetch(`/api/groq/auto-reply?userId=${userId}`)
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        const data = await res.json()
+        if (!res.ok || data?.error) return
         hydrate(data)
         writeCache(cacheKey, data)
       })

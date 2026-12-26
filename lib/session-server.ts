@@ -1,3 +1,5 @@
+import type { NextRequest } from "next/server"
+import { verifyGateToken } from "@/lib/gate-auth"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 
 export interface WorkspaceSessionUser {
@@ -44,4 +46,26 @@ export async function getServerWorkspaceSession(): Promise<WorkspaceSession> {
   } catch {
     return { connected: false, user: null }
   }
+}
+
+/**
+ * Resolve the authenticated workspace userId from either `insta_session`
+ * or a verified `dashboard_gate_session` cookie.
+ */
+export async function resolveAuthenticatedUserId(request: NextRequest): Promise<string | null> {
+  try {
+    const raw = request.cookies.get("insta_session")?.value
+    if (raw) {
+      const session = JSON.parse(raw) as { userId?: string }
+      if (session?.userId) return String(session.userId)
+    }
+  } catch {}
+
+  const gateToken = request.cookies.get("dashboard_gate_session")?.value
+  if (await verifyGateToken(gateToken)) {
+    const ws = await getServerWorkspaceSession()
+    return ws.user?.id ?? null
+  }
+
+  return null
 }

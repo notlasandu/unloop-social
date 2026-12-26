@@ -1,22 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
-
-function getSessionUserId(request: NextRequest): string | null {
-  try {
-    const raw = request.cookies.get("insta_session")?.value
-    if (!raw) return null
-    const session = JSON.parse(raw) as { userId?: string }
-    return session.userId || null
-  } catch {
-    return null
-  }
-}
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  const sessionUserId = getSessionUserId(request)
+  const sessionUserId = await resolveAuthenticatedUserId(request)
   if (!sessionUserId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }

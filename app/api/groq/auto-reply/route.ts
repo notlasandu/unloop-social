@@ -1,22 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 import { computeEffectiveTalkativeness } from "@/lib/ai-playbooks"
 import { encryptApiKey } from "@/lib/secret-crypto"
 import { invalidateWebhookCache } from "@/lib/webhook-cache"
 
-function getSessionUserId(request: NextRequest): string | null {
-  try {
-    const raw = request.cookies.get("insta_session")?.value
-    if (!raw) return null
-    const session = JSON.parse(raw) as { userId?: string }
-    return session.userId || null
-  } catch {
-    return null
-  }
-}
-
 export async function GET(request: NextRequest) {
-  const sessionUserId = getSessionUserId(request)
+  const sessionUserId = await resolveAuthenticatedUserId(request)
   const userId = request.nextUrl.searchParams.get("userId")
   if (!userId) return NextResponse.json({ error: "userId required" }, { status: 400 })
   if (!sessionUserId || sessionUserId !== String(userId)) {
@@ -99,7 +89,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const sessionUserId = getSessionUserId(request)
+  const sessionUserId = await resolveAuthenticatedUserId(request)
   const body = await request.json()
   const { userId } = body
   if (!userId) return NextResponse.json({ error: "userId required" }, { status: 400 })

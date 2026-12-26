@@ -1,16 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
-
-function getSessionUserId(request: NextRequest): string | null {
-  try {
-    const raw = request.cookies.get("insta_session")?.value
-    if (!raw) return null
-    const session = JSON.parse(raw) as { userId?: string }
-    return session.userId || null
-  } catch {
-    return null
-  }
-}
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 export interface NotificationItem {
   id: string
@@ -24,7 +14,7 @@ export interface NotificationItem {
 }
 
 export async function GET(request: NextRequest) {
-  const sessionUserId = getSessionUserId(request)
+  const sessionUserId = await resolveAuthenticatedUserId(request)
   if (!sessionUserId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
@@ -53,7 +43,7 @@ export async function GET(request: NextRequest) {
         .limit(10),
       supabase
         .from("users")
-        .select("ai_reply_mode, ai_tokens_used_today, ai_daily_token_limit, groq_api_key")
+        .select("ai_mode, ai_tokens_used_today, ai_daily_token_budget, groq_api_key")
         .eq("id", sessionUserId)
         .maybeSingle(),
     ])
@@ -79,7 +69,7 @@ export async function GET(request: NextRequest) {
 
     const user = userRes.data
     if (user) {
-      if (user.ai_reply_mode && user.ai_reply_mode !== "off" && !user.groq_api_key) {
+      if (user.ai_mode && user.ai_mode !== "off" && !user.groq_api_key) {
         items.push({
           id: "sys_missing_key",
           category: "system",
@@ -90,7 +80,7 @@ export async function GET(request: NextRequest) {
           href: "/dashboard/ai-assistant",
         })
       }
-      const limit = Number(user.ai_daily_token_limit || 0)
+      const limit = Number(user.ai_daily_token_budget || 0)
       const used = Number(user.ai_tokens_used_today || 0)
       if (limit > 0 && used >= limit * 0.85) {
         const pct = Math.min(100, Math.round((used / limit) * 100))
