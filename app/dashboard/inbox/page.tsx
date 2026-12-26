@@ -8,7 +8,7 @@ import { ChatWindow } from "@/components/inbox/ChatWindow"
 import { MessageSquare, Send } from "lucide-react"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { cn } from "@/lib/utils"
-import type { InboxPlatform } from "@/types/db"
+import type { Conversation } from "@/types/db"
 
 const CommentsView = dynamic(
     () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
@@ -18,16 +18,10 @@ const CommentsView = dynamic(
 export default function InboxPage() {
     const { userId, isLoading } = useInstagramSession()
     const [activeTab, setActiveTab] = useState<"dm" | "comments">("dm")
-    const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null)
-    const [selectedRecipientName, setSelectedRecipientName] = useState<string | null>(null)
-    const [selectedRecipientId, setSelectedRecipientId] = useState<string | null>(null)
-    const [selectedPlatform, setSelectedPlatform] = useState<InboxPlatform>("facebook")
+    const [selectedConv, setSelectedConv] = useState<Conversation | null>(null)
 
-    const handleSelect = (id: string, name: string, recipientId: string, platform: InboxPlatform) => {
-        setSelectedConversationId(id)
-        setSelectedRecipientName(name)
-        setSelectedRecipientId(recipientId)
-        setSelectedPlatform(platform)
+    const handleSelect = (conv: Conversation) => {
+        setSelectedConv(conv)
     }
 
     if (isLoading) {
@@ -81,11 +75,11 @@ export default function InboxPage() {
                         {/* Left Sidebar: Conversation List */}
                         <div className={cn(
                             "w-full md:w-[350px] shrink-0 border-r border-border bg-card h-full flex flex-col",
-                            selectedConversationId ? "hidden md:flex" : "flex"
+                            selectedConv ? "hidden md:flex" : "flex"
                         )}>
                             <ConversationList
                                 userId={userId}
-                                selectedId={selectedConversationId}
+                                selectedId={selectedConv?.id || null}
                                 onSelect={handleSelect}
                             />
                         </div>
@@ -93,15 +87,19 @@ export default function InboxPage() {
                         {/* Right Main: Chat Window */}
                         <div className={cn(
                             "flex-1 min-w-0 bg-card h-full flex flex-col",
-                            selectedConversationId ? "flex" : "hidden md:flex"
+                            selectedConv ? "flex" : "hidden md:flex"
                         )}>
                             <ChatWindow
-                                conversationId={selectedConversationId}
-                                recipientName={selectedRecipientName}
-                                recipientId={selectedRecipientId || undefined}
-                                platform={selectedPlatform}
+                                conversationId={selectedConv?.id || null}
+                                conversation={selectedConv}
+                                recipientName={selectedConv?.recipient_username || null}
+                                recipientId={selectedConv?.recipient_id?.toString()}
+                                platform={selectedConv?.platform}
                                 userId={userId}
-                                onBack={() => setSelectedConversationId(null)}
+                                onBack={() => setSelectedConv(null)}
+                                onConversationPatch={(patch) =>
+                                    setSelectedConv((prev) => (prev ? { ...prev, ...patch } : prev))
+                                }
                             />
                         </div>
                     </>

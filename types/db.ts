@@ -1,4 +1,5 @@
 export type InboxPlatform = 'instagram' | 'facebook'
+export type AiPlaybookStatus = 'idle' | 'active' | 'completed' | 'escalated'
 
 export interface Conversation {
     id: string
@@ -10,6 +11,12 @@ export interface Conversation {
     last_message_snippet?: string
     unread_count?: number
     last_message_at: string
+    active_automation_id?: string | null
+    ai_playbook_status?: AiPlaybookStatus
+    ai_paused_until?: string | null
+    ai_escalation_reason?: string | null
+    ai_draft_reply?: string | null
+    ai_last_trigger_mid?: string | null
     created_at: string
     updated_at: string
 }

@@ -14,7 +14,8 @@ import { TagInput } from "@/components/ui/tag-input"
 import { RulePreviewPhone, type PreviewTab } from "@/components/dashboard/RulePreviewPhone"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { readCache, writeCache } from "@/lib/client-cache"
-import type { ProButton, QuickReplyOption, Automation } from "@/lib/types"
+import { PLAYBOOK_PRESETS } from "@/lib/ai-playbooks"
+import type { ProButton, QuickReplyOption, Automation, AutomationAIPlaybook, PlaybookPreset } from "@/lib/types"
 import { toast } from "sonner"
 
 /* ============================================================
@@ -85,6 +86,15 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
   const [optInButton, setOptInButton] = useState("")
   const [delaySeconds, setDelaySeconds] = useState(0)
   const [typingIndicator, setTypingIndicator] = useState(false)
+  const [allowDmTrigger, setAllowDmTrigger] = useState(true)
+  const [aiPlaybook, setAiPlaybook] = useState<AutomationAIPlaybook>({
+    enabled: false,
+    preset: "bottleneck_to_call",
+    goal: PLAYBOOK_PRESETS.bottleneck_to_call.goal,
+    beats: PLAYBOOK_PRESETS.bottleneck_to_call.beats,
+    completionUrl: PLAYBOOK_PRESETS.bottleneck_to_call.completionUrl,
+    escalateWhen: PLAYBOOK_PRESETS.bottleneck_to_call.escalateWhen,
+  })
 
   const [saving, setSaving] = useState(false)
   const [reels, setReels] = useState<any[]>([])
@@ -151,6 +161,10 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
     setOptInButton(content.opt_in_button || "")
     setDelaySeconds(Number(content.delay_seconds) || 0)
     setTypingIndicator(content.typing_indicator === true)
+    setAllowDmTrigger(editRule.allow_dm_trigger !== false)
+    if (editRule.follow_up_steps) {
+      setAiPlaybook(editRule.follow_up_steps)
+    }
     
     if (editRule.trigger_source === "comment") {
       if (editRule.specific_media_id) {
@@ -311,6 +325,8 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
             : triggers.length > 0 ? triggers.join(", ") : "ALL",
       content,
       specific_media_id: finalSpecificMediaId,
+      allow_dm_trigger: allowDmTrigger,
+      follow_up_steps: aiPlaybook.enabled ? aiPlaybook : null,
     }
 
     try {
@@ -947,6 +963,93 @@ export function CreateRuleForm({ userId, triggerSource, onSuccess, editRule }: C
                     <option value={30}>30s delay</option>
                   </select>
                 </div>
+                {/* Per-Reel AI Follow-Up Playbook */}
+                <div className="rounded-2xl border border-border bg-white/[0.01] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">AI Follow-Up Playbook</p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">Optional 2–4 beat Gemini arc when they reply to this automation&apos;s DM.</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={aiPlaybook.enabled}
+                      onChange={(e) => setAiPlaybook((p) => ({ ...p, enabled: e.target.checked }))}
+                      className="h-4 w-4 rounded border-border"
+                    />
+                  </div>
+                  {triggerSource === "comment" && (
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowDmTrigger}
+                        onChange={(e) => setAllowDmTrigger(e.target.checked)}
+                        className="rounded border-border"
+                      />
+                      <span>Also trigger if someone DMs this keyword directly</span>
+                    </label>
+                  )}
+                  {aiPlaybook.enabled && (
+                    <div className="space-y-3 pt-2 border-t border-border">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Playbook Preset</label>
+                        <select
+                          value={aiPlaybook.preset}
+                          onChange={(e) => {
+                            const preset = e.target.value as PlaybookPreset
+                            if (preset === "custom") {
+                              setAiPlaybook((p) => ({ ...p, preset }))
+                            } else {
+                              const def = PLAYBOOK_PRESETS[preset]
+                              setAiPlaybook((p) => ({
+                                ...p,
+                                preset,
+                                goal: def.goal,
+                                beats: def.beats,
+                                completionUrl: def.completionUrl,
+                                escalateWhen: def.escalateWhen,
+                              }))
+                            }
+                          }}
+                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+                        >
+                          <option value="bottleneck_to_call">Open Up → 15m Diagnostic Call</option>
+                          <option value="tool_validation">Tool / Idea Validation</option>
+                          <option value="niche_resource">Niche-Tailored Prompt / Guide</option>
+                          <option value="custom">Custom Beats</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Goal</label>
+                        <input
+                          type="text"
+                          value={aiPlaybook.goal}
+                          onChange={(e) => setAiPlaybook((p) => ({ ...p, goal: e.target.value }))}
+                          className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Beats (1 per line)</label>
+                        <textarea
+                          rows={3}
+                          value={aiPlaybook.beats.join("\n")}
+                          onChange={(e) => setAiPlaybook((p) => ({ ...p, beats: e.target.value.split("\n") }))}
+                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs text-foreground resize-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Target Completion URL (auto-tracked with ?ref=)</label>
+                        <input
+                          type="text"
+                          value={aiPlaybook.completionUrl || ""}
+                          onChange={(e) => setAiPlaybook((p) => ({ ...p, completionUrl: e.target.value }))}
+                          placeholder="https://yourdomain.com/#diagnostic"
+                          className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
               </div>
 
               {/* Plain-text Summary Panel */}

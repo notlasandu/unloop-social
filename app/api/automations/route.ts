@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId, name, trigger_source, trigger_type, trigger_value, content, specific_media_id } = await request.json()
+    const { userId, name, trigger_source, trigger_type, trigger_value, content, specific_media_id, follow_up_steps, allow_dm_trigger } = await request.json()
 
     if (!userId || !name || !trigger_value || !content || !trigger_source) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 })
@@ -56,6 +56,8 @@ export async function POST(request: NextRequest) {
         trigger_value: finalTriggerValue,
         response_type: "pro",
         response_content: content,
+        follow_up_steps: follow_up_steps ?? null,
+        allow_dm_trigger: typeof allow_dm_trigger === "boolean" ? allow_dm_trigger : true,
         is_active: true,
         specific_media_id: specific_media_id || null,
       })
@@ -88,7 +90,7 @@ export async function DELETE(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { id, name, trigger_source, trigger_type, trigger_value, content, specific_media_id } = await request.json()
+    const { id, name, trigger_source, trigger_type, trigger_value, content, specific_media_id, follow_up_steps, allow_dm_trigger } = await request.json()
 
     if (!id || !name || !trigger_value || !content) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 })
@@ -108,6 +110,8 @@ export async function PUT(request: NextRequest) {
       response_content: content,
       specific_media_id: specific_media_id || null,
     }
+    if (follow_up_steps !== undefined) updateData.follow_up_steps = follow_up_steps
+    if (typeof allow_dm_trigger === "boolean") updateData.allow_dm_trigger = allow_dm_trigger
 
     // Only update trigger_source if provided
     if (trigger_source) {

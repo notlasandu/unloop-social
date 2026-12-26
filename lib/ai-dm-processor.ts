@@ -1,0 +1,322 @@
+import { getSupabaseAdmin } from "./supabase-admin"
+import { generateStructuredAIReply, type ActiveRuleSummary, type AiHistoryTurn } from "./ai-reply"
+import { computeEffectiveTalkativeness, formatBusinessProfile, getPacificDateString, normalizePlaybook } from "./ai-playbooks"
+import { appendRefParam, createTrackedLink, injectTrackedLinks } from "./link-tracking"
+import { sendCardDM, sendSenderAction, sendTextDM } from "./instagram-api"
+import { decryptApiKey } from "./secret-crypto"
+import type { DelayedAiDmPayload } from "./qstash"
+
+function nextMidnightPacificIso(): string {
+  const todayPt = getPacificDateString()
+  // Midnight PT is 08:00 UTC (PST) or 07:00 UTC (PDT); adding 24h from today's 08:00 UTC safely covers reset
+  const approx = new Date(`${todayPt}T08:00:00Z`).getTime() + 24 * 60 * 60 * 1000
+  return new Date(approx).toISOString()
+}
+
+function mergeBurstTurns(rows: Array<{ sender_type: string | null; content: string }>): AiHistoryTurn[] {
+  const turns: AiHistoryTurn[] = []
+  for (const r of rows) {
+    const text = (r.content || "").trim()
+    if (!text) continue
+    const role: "user" | "assistant" = r.sender_type === "contact" ? "user" : "assistant"
+    const prev = turns[turns.length - 1]
+    if (prev && prev.role === role) {
+      prev.content = `${prev.content}\n${text}`
+    } else {
+      turns.push({ role, content: text })
+    }
+  }
+  return turns
+}
+
+async function wrapUntrackedLinks(
+  reply: string,
+  ctx: { userId: number; automationId?: string | null; recipientId: string; recipientUsername?: string | null; platform: "ig" | "fb"; accessToken: string },
+): Promise<string> {
+  const urlRe = /https?:\/\/[^\s)]+/g
+  const matches = reply.match(urlRe)
+  if (!matches?.length) return reply
+
+  let out = reply
+  for (const rawUrl of [...new Set(matches)]) {
+    if (rawUrl.includes("ref=")) continue
+    const tracked = await createTrackedLink(rawUrl, {
+      userId: ctx.userId,
+      automationId: ctx.automationId || null,
+      recipientId: ctx.recipientId,
+      recipientUsername: ctx.recipientUsername || null,
+      triggerSource: "ai_reply",
+      platform: ctx.platform,
+      accessToken: ctx.accessToken,
+    })
+    out = out.split(rawUrl).join(tracked)
+  }
+  return out
+}
+
+export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{ status: string; detail?: string }> {
+  const supabase = getSupabaseAdmin()
+
+  const [{ data: conv }, { data: user }] = await Promise.all([
+    supabase
+      .from("conversations")
+      .select("id, recipient_id, recipient_username, platform, active_automation_id, ai_playbook_status, ai_paused_until, ai_last_trigger_mid")
+      .eq("id", payload.conversationId)
+      .maybeSingle(),
+    supabase
+      .from("users")
+      .select("id, username, access_token, business_account_id, groq_api_key, ai_model, ai_context, ai_mode, ai_voice_notes, ai_cold_dm_enabled, ai_talkativeness, ai_auto_throttle, ai_daily_token_budget, ai_daily_request_budget, ai_tokens_used_today, ai_requests_used_today, ai_quota_exhausted_until, ai_tokens_reset_date, ai_business_whatsapp, ai_business_email, ai_diagnostic_url, groq_auto_reply_enabled")
+      .eq("id", payload.userId)
+      .maybeSingle(),
+  ])
+
+  if (!conv || !user) return { status: "aborted", detail: "missing_conv_or_user" }
+
+  const effectiveMode = user.ai_mode && user.ai_mode !== "off"
+    ? user.ai_mode
+    : user.groq_auto_reply_enabled
+      ? "live"
+      : "off"
+  if (effectiveMode === "off") return { status: "aborted", detail: "ai_off" }
+
+  // Guard 1: Burst coalescing — abort if a newer DM arrived during the 15-25s wait
+  if (conv.ai_last_trigger_mid && conv.ai_last_trigger_mid !== payload.triggerMid) {
+    return { status: "aborted", detail: "superseded_by_newer_dm" }
+  }
+
+  // Guard 2: Human takeover / escalation pause
+  if (conv.ai_playbook_status === "escalated") return { status: "aborted", detail: "already_escalated" }
+  if (conv.ai_paused_until && new Date(conv.ai_paused_until).getTime() > Date.now()) {
+    return { status: "aborted", detail: "human_paused" }
+  }
+
+  // Guard 3: Gemini daily quota / talkativeness check
+  const quota = computeEffectiveTalkativeness({
+    manualLevel: user.ai_talkativeness ?? 2,
+    autoThrottle: user.ai_auto_throttle ?? true,
+    tokensUsedToday: user.ai_tokens_used_today ?? 0,
+    requestsUsedToday: user.ai_requests_used_today ?? 0,
+    dailyTokenBudget: user.ai_daily_token_budget ?? 250000,
+    dailyRequestBudget: user.ai_daily_request_budget ?? 500,
+    resetDate: user.ai_tokens_reset_date,
+    quotaExhaustedUntil: user.ai_quota_exhausted_until,
+  })
+  if (quota.effectiveLevel === 0) return { status: "aborted", detail: quota.throttledReason || "quota_exhausted" }
+
+  const historyLimit = quota.effectiveLevel === 1 ? 4 : 6
+  const [{ data: recentMsgs }, { data: priorHuman }, { data: lastLink }, { data: activeRules }] = await Promise.all([
+    supabase
+      .from("messages")
+      .select("sender_type, content, created_at")
+      .eq("conversation_id", conv.id)
+      .order("created_at", { ascending: false })
+      .limit(historyLimit),
+    supabase
+      .from("messages")
+      .select("id")
+      .eq("conversation_id", conv.id)
+      .eq("sender_type", "user")
+      .limit(1),
+    supabase
+      .from("dm_link_executions")
+      .select("id, target_url")
+      .eq("user_id", user.id)
+      .eq("recipient_id", conv.recipient_id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("automations")
+      .select("id, name, trigger_value, trigger_source, trigger_type, response_content, follow_up_steps, allow_dm_trigger")
+      .eq("user_id", user.id)
+      .eq("is_active", true),
+  ])
+
+  const chronological = (recentMsgs || []).slice().reverse()
+  const latest = chronological[chronological.length - 1]
+  if (!latest || latest.sender_type !== "contact") {
+    return { status: "aborted", detail: "human_replied_last" }
+  }
+
+  const activeRule = conv.active_automation_id
+    ? (activeRules || []).find((r: any) => r.id === conv.active_automation_id)
+    : null
+  const activePlaybook = activeRule ? normalizePlaybook(activeRule.follow_up_steps) : null
+  const lastSentTrackedUrl = lastLink?.id && lastLink?.target_url
+    ? appendRefParam(lastLink.target_url, lastLink.id)
+    : null
+
+  const availableRules: ActiveRuleSummary[] = (activeRules || [])
+    .filter((r: any) => r.trigger_type === "keyword" && r.trigger_value && r.trigger_value !== "ALL" && r.allow_dm_trigger !== false)
+    .slice(0, 15)
+    .map((r: any) => ({ id: r.id, name: r.name, trigger_value: r.trigger_value }))
+
+  const isFirstNonTriggerTurn =
+    (!priorHuman || priorHuman.length === 0) &&
+    (conv.ai_playbook_status === "idle" || !conv.ai_playbook_status) &&
+    !activePlaybook
+
+  const aiResult = await generateStructuredAIReply({
+    apiKey: decryptApiKey(user.groq_api_key),
+    model: user.ai_model,
+    ownerName: user.username,
+    businessWhatsapp: user.ai_business_whatsapp,
+    businessEmail: user.ai_business_email,
+    diagnosticUrl: user.ai_diagnostic_url,
+    businessProfileRaw: formatBusinessProfile(user.ai_context),
+    voiceNotes: user.ai_voice_notes,
+    history: mergeBurstTurns(chronological),
+    talkativenessLevel: quota.effectiveLevel as 1 | 2 | 3,
+    activePlaybook,
+    activePlaybookName: activeRule?.name,
+    playbookStatus: conv.ai_playbook_status || "idle",
+    isFirstNonTriggerTurn,
+    coldDmEnabled: user.ai_cold_dm_enabled ?? true,
+    lastSentTrackedUrl,
+    availableRules,
+  })
+
+  if (!aiResult) return { status: "failed", detail: "gemini_null" }
+
+  if (aiResult.rateLimited === "daily") {
+    await supabase
+      .from("users")
+      .update({ ai_quota_exhausted_until: nextMidnightPacificIso() })
+      .eq("id", user.id)
+    return { status: "aborted", detail: "gemini_daily_429" }
+  }
+  if (aiResult.rateLimited === "minute") {
+    return { status: "rate_limited", detail: "gemini_minute_429" }
+  }
+
+  if (aiResult.tokensUsed > 0) {
+    await supabase.rpc("record_gemini_usage", {
+      p_user_id: user.id,
+      p_tokens: aiResult.tokensUsed,
+    })
+  }
+
+  if (aiResult.action === "ignore") {
+    return { status: "ignored", detail: aiResult.reason }
+  }
+
+  if (aiResult.action === "escalate") {
+    await supabase
+      .from("conversations")
+      .update({
+        ai_playbook_status: "escalated",
+        ai_escalation_reason: aiResult.reason || "Needs your attention",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", conv.id)
+    return { status: "escalated", detail: aiResult.reason }
+  }
+
+  if (aiResult.action === "trigger_automation" && aiResult.matched_automation_id) {
+    const matched = (activeRules || []).find((r: any) => r.id === aiResult.matched_automation_id)
+    if (matched) {
+      if (effectiveMode === "shadow") {
+        await supabase
+          .from("conversations")
+          .update({
+            ai_draft_reply: `[Trigger rule: ${matched.name}] ${matched.response_content?.message || ""}`.trim(),
+            active_automation_id: matched.id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", conv.id)
+        return { status: "shadow_draft", detail: `trigger:${matched.name}` }
+      }
+
+      await sendSenderAction(user.access_token, conv.recipient_id, "mark_seen", payload.platform)
+      const tracked = await injectTrackedLinks(matched.response_content || {}, {
+        userId: user.id,
+        automationId: matched.id,
+        recipientId: conv.recipient_id,
+        recipientUsername: conv.recipient_username,
+        triggerSource: "ai_trigger",
+        platform: payload.platform,
+        accessToken: user.access_token,
+      })
+      if (tracked.card) {
+        await sendCardDM(user.access_token, { id: conv.recipient_id }, tracked.card, payload.platform)
+      } else if (tracked.message) {
+        const textWithLink = tracked.link_url ? `${tracked.message}\n\n${tracked.link_url}` : tracked.message
+        await sendTextDM(user.access_token, { id: conv.recipient_id }, textWithLink, undefined, payload.platform)
+      }
+      const matchedPlaybook = normalizePlaybook(matched.follow_up_steps)
+      await supabase
+        .from("conversations")
+        .update({
+          active_automation_id: matched.id,
+          ai_playbook_status: matchedPlaybook?.enabled ? "active" : "idle",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", conv.id)
+      return { status: "triggered_automation", detail: matched.name }
+    }
+  }
+
+  if (aiResult.action !== "reply" || !aiResult.reply) {
+    return { status: "ignored", detail: "empty_reply" }
+  }
+
+  const finalReply = await wrapUntrackedLinks(aiResult.reply, {
+    userId: user.id,
+    automationId: conv.active_automation_id,
+    recipientId: conv.recipient_id,
+    recipientUsername: conv.recipient_username,
+    platform: payload.platform,
+    accessToken: user.access_token,
+  })
+
+  if (effectiveMode === "shadow") {
+    await supabase
+      .from("conversations")
+      .update({
+        ai_draft_reply: finalReply,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", conv.id)
+    return { status: "shadow_draft", detail: aiResult.reason }
+  }
+
+  await sendSenderAction(user.access_token, conv.recipient_id, "mark_seen", payload.platform)
+  await sendSenderAction(user.access_token, conv.recipient_id, "typing_on", payload.platform)
+  await new Promise((resolve) => setTimeout(resolve, 2500))
+
+  const sendResult = await sendTextDM(user.access_token, { id: conv.recipient_id }, finalReply, undefined, payload.platform)
+  if (!sendResult?.ok) {
+    return { status: "send_failed", detail: "meta_send_error" }
+  }
+
+  const nowIso = new Date().toISOString()
+  await Promise.all([
+    supabase.from("messages").upsert(
+      {
+        id: sendResult.id || `mid_ai_${Date.now()}_${Math.random()}`,
+        conversation_id: conv.id,
+        user_id: user.id,
+        sender_id: String(user.business_account_id || user.id),
+        sender_username: user.username,
+        content: finalReply,
+        platform: conv.platform,
+        sender_type: "bot",
+        is_from_instagram: payload.platform === "ig",
+        created_at: nowIso,
+      },
+      { onConflict: "id", ignoreDuplicates: true },
+    ),
+    supabase
+      .from("conversations")
+      .update({
+        last_message_snippet: finalReply.slice(0, 150),
+        last_message_at: nowIso,
+        ai_draft_reply: null,
+        ai_playbook_status: aiResult.playbook_state === "completed" ? "completed" : "active",
+        updated_at: nowIso,
+      })
+      .eq("id", conv.id),
+  ])
+
+  return { status: "sent", detail: aiResult.reason }
+}

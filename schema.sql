@@ -36,6 +36,22 @@ CREATE TABLE IF NOT EXISTS public.users (
   groq_api_key TEXT DEFAULT NULL,
   ai_base_url TEXT DEFAULT NULL,
   ai_model TEXT DEFAULT NULL,
+  ai_mode TEXT DEFAULT 'off' CHECK (ai_mode IN ('off', 'shadow', 'live')),
+  ai_voice_notes TEXT DEFAULT NULL,
+  ai_cold_dm_enabled BOOLEAN DEFAULT TRUE,
+  ai_delay_min_sec INTEGER DEFAULT 15,
+  ai_delay_max_sec INTEGER DEFAULT 25,
+  ai_talkativeness SMALLINT DEFAULT 2 CHECK (ai_talkativeness BETWEEN 1 AND 3),
+  ai_auto_throttle BOOLEAN DEFAULT TRUE,
+  ai_daily_token_budget INTEGER DEFAULT 250000,
+  ai_daily_request_budget INTEGER DEFAULT 500,
+  ai_tokens_used_today INTEGER DEFAULT 0,
+  ai_requests_used_today INTEGER DEFAULT 0,
+  ai_quota_exhausted_until TIMESTAMPTZ DEFAULT NULL,
+  ai_tokens_reset_date DATE DEFAULT (now() AT TIME ZONE 'America/Los_Angeles')::date,
+  ai_business_whatsapp TEXT DEFAULT NULL,
+  ai_business_email TEXT DEFAULT NULL,
+  ai_diagnostic_url TEXT DEFAULT NULL,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -54,6 +70,12 @@ CREATE TABLE IF NOT EXISTS public.conversations (
   unread_count INTEGER DEFAULT 0,
   last_message_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   last_synced_at TIMESTAMPTZ,
+  active_automation_id UUID,
+  ai_playbook_status TEXT DEFAULT 'idle' CHECK (ai_playbook_status IN ('idle', 'active', 'completed', 'escalated')),
+  ai_paused_until TIMESTAMPTZ DEFAULT NULL,
+  ai_escalation_reason TEXT DEFAULT NULL,
+  ai_draft_reply TEXT DEFAULT NULL,
+  ai_last_trigger_mid TEXT DEFAULT NULL,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -103,6 +125,7 @@ CREATE TABLE IF NOT EXISTS public.automations (
   specific_media_id TEXT,
   trigger_source TEXT NOT NULL DEFAULT 'comment' CHECK (trigger_source IN ('comment', 'dm', 'story')),
   follow_up_steps JSONB,
+  allow_dm_trigger BOOLEAN DEFAULT TRUE,
   is_active BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -258,6 +281,7 @@ CREATE INDEX IF NOT EXISTS idx_automations_user_active ON public.automations(use
 CREATE INDEX IF NOT EXISTS idx_media_cache_user_cached_desc ON public.media_cache(user_id, cached_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ice_breakers_user_created ON public.ice_breakers(user_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_dm_link_executions_user_created_desc ON public.dm_link_executions(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_ai_attention ON public.conversations(user_id, ai_playbook_status, last_message_at DESC) WHERE ai_playbook_status = 'escalated' OR ai_draft_reply IS NOT NULL;
 
 -- ==========================================
 -- Storage Bucket: reels

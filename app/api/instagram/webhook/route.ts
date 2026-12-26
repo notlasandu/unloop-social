@@ -22,7 +22,8 @@ import {
   sleep,
   buildFollowGateCard,
 } from "@/lib/instagram-api"
-import { generateAIReply } from "@/lib/ai-reply"
+import { computeHumanDelaySeconds, enqueueDelayedAiDm } from "@/lib/qstash"
+import { computeEffectiveTalkativeness, normalizePlaybook } from "@/lib/ai-playbooks"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
@@ -848,16 +849,38 @@ export async function POST(request: NextRequest) {
               }
 
               if (convId) {
+                const echoMid = event.message?.mid || `mid_echo_${Date.now()}_${Math.random()}`
+                const { data: existingBotMsg } = event.message?.mid
+                  ? await supabase
+                      .from("messages")
+                      .select("id, sender_type")
+                      .eq("id", event.message.mid)
+                      .maybeSingle()
+                  : { data: null }
+
+                if (existingBotMsg?.sender_type === "bot") {
+                  continue
+                }
+
+                const looksLikeTemplateEcho =
+                  echoText === "[Attachment]" ||
+                  automations.some((a: any) => {
+                    const c = parseContent(a.response_content)
+                    return [c.message, c.opt_in_message, c.follow_gate_message].some(
+                      (t) => typeof t === "string" && t.trim() && echoText.includes(t.trim().slice(0, 40)),
+                    )
+                  })
+
                 await supabase.from("messages").upsert(
                   {
-                    id: event.message?.mid || `mid_echo_${Date.now()}_${Math.random()}`,
+                    id: echoMid,
                     conversation_id: convId,
                     user_id: user.id,
                     sender_id: String(event.sender?.id || user.business_account_id || user.page_id),
                     sender_username: user.username || "Me",
                     content: echoText,
                     platform: dmPlatform,
-                    sender_type: "user",
+                    sender_type: looksLikeTemplateEcho ? "bot" : "user",
                     is_from_instagram: !isFb,
                     attachments: event.message?.attachments || null,
                     status: "delivered",
@@ -865,6 +888,17 @@ export async function POST(request: NextRequest) {
                   },
                   { onConflict: "id", ignoreDuplicates: true },
                 )
+
+                if (!looksLikeTemplateEcho) {
+                  await supabase
+                    .from("conversations")
+                    .update({
+                      ai_paused_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+                      ai_draft_reply: null,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq("id", convId)
+                }
               }
             } catch (err) {
               console.error("[webhook] Failed to save echo message:", err)
@@ -898,7 +932,7 @@ export async function POST(request: NextRequest) {
           // Inbox bookkeeping runs alongside delivery, not ahead of it. Always
           // joined below so serverless shutdown cannot discard pending writes.
           const incomingSaved = (async () => {
-          let conv = null
+          let conv: any = null
           try {
             const { data: existing } = await supabase
               .from("conversations")
@@ -941,9 +975,10 @@ export async function POST(request: NextRequest) {
             }
 
             if (conv) {
+              const incomingMid = event.message?.mid || `mid_${Date.now()}_${Math.random()}`
               await supabase.from("messages").upsert(
                 {
-                  id: event.message?.mid || `mid_${Date.now()}_${Math.random()}`,
+                  id: incomingMid,
                   conversation_id: conv.id,
                   user_id: user.id,
                   sender_id: senderId,
@@ -955,6 +990,7 @@ export async function POST(request: NextRequest) {
                 },
                 { onConflict: "id", ignoreDuplicates: true },
               )
+              conv._incomingMid = incomingMid
             }
           } catch (err) {
             console.error("[webhook] Failed to save incoming message", err)
@@ -963,7 +999,7 @@ export async function POST(request: NextRequest) {
           })()
 
           // Always ensure incoming message is persisted immediately so no events are lost
-          const conv = await incomingSaved
+          const conv: any = await incomingSaved
 
           try {
           // ---------- Match automation ----------
@@ -1084,53 +1120,89 @@ export async function POST(request: NextRequest) {
                       match = dmAutomations.find(
                         (a) => a.trigger_type === "keyword" && (a.trigger_value === "ALL" || keywordMatches(a.trigger_value, triggerValue)),
                       )
+                      // Exact DM fallback for comment-triggered Reel keywords (0 AI tokens)
+                      if (!match && triggerValue.split(/\s+/).length <= 3) {
+                        match = automations.find(
+                          (a: any) =>
+                            a.trigger_source === "comment" &&
+                            a.allow_dm_trigger !== false &&
+                            a.trigger_type === "keyword" &&
+                            keywordMatches(a.trigger_value, triggerValue),
+                        )
+                      }
                     }
 
                     if (!match) {
-                      // AI fallback: if no keyword rule matched, try AI auto-reply
-                      if (user.groq_auto_reply_enabled && triggerType !== "postback") {
-                        console.log(`[webhook] 🤖 No rule match — trying AI auto-reply for DM from ${senderId}`)
-                        await sendSenderAction(user.access_token, senderId, "mark_seen")
-                        const conv = await incomingSaved // AI needs history; keyword replies do not.
-                        const { data: recentMessages } = conv
-                          ? await supabase
-                              .from("messages")
-                              .select("content, is_from_instagram")
-                              .eq("conversation_id", conv.id)
-                              .order("created_at", { ascending: false })
-                              .limit(10)
-                          : { data: [] }
-                        const history = (recentMessages || []).reverse().map((message: any) => ({
-                          role: message.is_from_instagram ? "user" as const : "assistant" as const,
-                          content: message.content,
-                        }))
-                        const aiReply = await generateAIReply(triggerValue, user.ai_context || "", history, user.groq_api_key, user.ai_base_url, user.ai_model)
-                        if (aiReply) {
-                          await sendSenderAction(user.access_token, senderId, "typing_on")
-                          const result = await sendTextDM(user.access_token, { id: senderId }, aiReply)
-                          if (result?.ok && conv) {
-                            try {
-                              await supabase.from("messages").upsert({
-                                id: result.id || `mid_ai_${Date.now()}_${Math.random()}`,
-                                conversation_id: conv.id,
-                                user_id: user.id,
-                                sender_id: String(user.business_account_id),
-                                sender_username: user.username,
-                                content: aiReply,
-                                platform: dmPlatform,
-                                sender_type: "bot",
-                                is_from_instagram: !isFb,
-                              }, { onConflict: "id", ignoreDuplicates: true })
-                            } catch (e) {
-                              console.error("[webhook] Failed to save AI reply", e)
-                            }
-                          }
+                      const aiMode =
+                        user.ai_mode && user.ai_mode !== "off"
+                          ? user.ai_mode
+                          : user.groq_auto_reply_enabled
+                            ? "live"
+                            : "off"
+                      const quota = computeEffectiveTalkativeness({
+                        manualLevel: user.ai_talkativeness ?? 2,
+                        autoThrottle: user.ai_auto_throttle ?? true,
+                        tokensUsedToday: user.ai_tokens_used_today ?? 0,
+                        requestsUsedToday: user.ai_requests_used_today ?? 0,
+                        dailyTokenBudget: user.ai_daily_token_budget ?? 250000,
+                        dailyRequestBudget: user.ai_daily_request_budget ?? 500,
+                        resetDate: user.ai_tokens_reset_date,
+                        quotaExhaustedUntil: user.ai_quota_exhausted_until,
+                      })
+
+                      if (
+                        aiMode !== "off" &&
+                        quota.effectiveLevel > 0 &&
+                        triggerType !== "postback" &&
+                        triggerValue &&
+                        triggerValue !== "[attachment]" &&
+                        conv?.id &&
+                        conv?._incomingMid
+                      ) {
+                        const { data: convState } = await supabase
+                          .from("conversations")
+                          .select("ai_paused_until, ai_playbook_status")
+                          .eq("id", conv.id)
+                          .maybeSingle()
+
+                        const isPaused =
+                          convState?.ai_playbook_status === "escalated" ||
+                          (convState?.ai_paused_until && new Date(convState.ai_paused_until).getTime() > Date.now())
+
+                        if (!isPaused) {
+                          await supabase
+                            .from("conversations")
+                            .update({ ai_last_trigger_mid: conv._incomingMid })
+                            .eq("id", conv.id)
+
+                          const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
+                          await enqueueDelayedAiDm(
+                            {
+                              conversationId: conv.id,
+                              userId: user.id,
+                              triggerMid: conv._incomingMid,
+                              platform: isFb ? "fb" : "ig",
+                              recipientId: senderId,
+                            },
+                            { delaySeconds, requestOrigin: request.nextUrl.origin },
+                          )
+                          console.log(`[webhook] ⏳ Queued AI DM (${aiMode}, ${delaySeconds}s) for ${senderId}`)
                         }
                       }
                       continue
                     }
 
                     if (!match) continue
+
+                    if (conv?.id && match.id) {
+                      const pb = normalizePlaybook(match.follow_up_steps)
+                      if (pb?.enabled) {
+                        await supabase
+                          .from("conversations")
+                          .update({ active_automation_id: match.id, ai_playbook_status: "active" })
+                          .eq("id", conv.id)
+                      }
+                    }
 
                     console.log(`[webhook] ✅ DM match: "${match.name}"`)
                     const content = parseContent(match.response_content)
@@ -1165,7 +1237,7 @@ export async function POST(request: NextRequest) {
                               accessToken: user.access_token,
                             },
                           })
-                          const conv = await incomingSaved
+                          const conv: any = await incomingSaved
                           if (result?.ok && conv) {
                             try {
                               await supabase.from("messages").upsert({
@@ -1208,7 +1280,7 @@ export async function POST(request: NextRequest) {
                           )
                         }
                         await bumpUnlockAttempt(attemptKey)
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1239,7 +1311,7 @@ export async function POST(request: NextRequest) {
                             accessToken: user.access_token,
                           },
                         })
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1287,7 +1359,7 @@ export async function POST(request: NextRequest) {
                             accessToken: user.access_token,
                           },
                         })
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1332,7 +1404,7 @@ export async function POST(request: NextRequest) {
                             currentPlatform,
                           )
                         }
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1371,7 +1443,7 @@ export async function POST(request: NextRequest) {
                             accessToken: user.access_token,
                           },
                         })
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (result?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1413,7 +1485,7 @@ export async function POST(request: NextRequest) {
                           )
                         }
                         await bumpUnlockAttempt(attemptKey)
-                        const conv = await incomingSaved
+                        const conv: any = await incomingSaved
                         if (btnRes?.ok && conv) {
                           try {
                             await supabase.from("messages").upsert({
@@ -1443,7 +1515,7 @@ export async function POST(request: NextRequest) {
                           accessToken: user.access_token,
                         },
                       })
-                      const conv = await incomingSaved
+                      const conv: any = await incomingSaved
                       if (result?.ok && conv) {
                         try {
                           await supabase.from("messages").upsert({

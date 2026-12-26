@@ -2,8 +2,8 @@ packages:
   - "."
   - "packages/*"
 
-
 allowBuilds:
   sharp: true
   "@tailwindcss/oxide": true
   esbuild: true
+  protobufjs: set this to true or false

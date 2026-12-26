@@ -62,6 +62,18 @@ export interface MediaSelection {
   caption?: string
 }
 
+export type PlaybookPreset = "bottleneck_to_call" | "tool_validation" | "niche_resource" | "custom"
+
+export interface AutomationAIPlaybook {
+  enabled: boolean
+  preset: PlaybookPreset
+  goal: string
+  hookQuestion?: string
+  beats: string[]
+  completionUrl?: string
+  escalateWhen?: string
+}
+
 export interface Automation {
   id: string
   name: string
@@ -69,6 +81,8 @@ export interface Automation {
   trigger_value: string
   trigger_type: "keyword" | "postback" | "reply_all" | "mention" | "reaction" | "reply"
   response_content: ResponseContent
+  follow_up_steps?: AutomationAIPlaybook | null
+  allow_dm_trigger?: boolean
   is_active: boolean
   created_at: string
   specific_media_id?: string | null

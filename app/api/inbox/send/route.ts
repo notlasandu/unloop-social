@@ -86,7 +86,11 @@ export async function POST(request: NextRequest) {
                 .from("conversations")
                 .update({
                     last_message_at: new Date().toISOString(),
-                    last_message_snippet: snippet
+                    last_message_snippet: snippet,
+                    ai_paused_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+                    ai_draft_reply: null,
+                    ai_escalation_reason: null,
+                    ...(conv.ai_playbook_status === 'escalated' ? { ai_playbook_status: 'idle' } : {}),
                 })
                 .eq("id", conv.id)
         }

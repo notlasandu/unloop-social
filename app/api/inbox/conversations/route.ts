@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
         let query = supabase
             .from("conversations")
-            .select("id, user_id, recipient_id, recipient_username, platform, thread_id, last_message_snippet, unread_count, last_message_at, created_at, updated_at")
+            .select("id, user_id, recipient_id, recipient_username, platform, thread_id, last_message_snippet, unread_count, last_message_at, active_automation_id, ai_playbook_status, ai_paused_until, ai_escalation_reason, ai_draft_reply, created_at, updated_at")
             .eq("user_id", userId)
             .order("last_message_at", { ascending: false })
             .limit(limit + 1)

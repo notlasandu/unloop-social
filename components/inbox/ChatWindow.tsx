@@ -1,24 +1,26 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { Send, MoreVertical, Phone, Video, Zap, ChevronLeft } from "lucide-react"
+import { Send, MoreVertical, Phone, Video, Zap, ChevronLeft, Bot, PauseCircle, PlayCircle, AlertTriangle, X } from "lucide-react"
 import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { readCache, writeCache } from "@/lib/client-cache"
-import type { Message } from "@/types/db"
+import type { Conversation, Message } from "@/types/db"
 
 interface ChatWindowProps {
     conversationId: string | null
+    conversation?: Conversation | null
     recipientId?: string
     recipientName: string | null
     platform?: 'instagram' | 'facebook'
     userId: string
     onBack?: () => void
+    onConversationPatch?: (patch: Partial<Conversation>) => void
 }
 
-export function ChatWindow({ conversationId, recipientId, recipientName, platform = 'instagram', userId, onBack }: ChatWindowProps) {
+export function ChatWindow({ conversationId, conversation, recipientId, recipientName, platform = 'instagram', userId, onBack, onConversationPatch }: ChatWindowProps) {
     const [messages, setMessages] = useState<Message[]>([])
     const [loading, setLoading] = useState(false)
     const [inputText, setInputText] = useState("")
@@ -28,7 +30,28 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
     const [hasOlder, setHasOlder] = useState(false)
     const [oldestCursor, setOldestCursor] = useState<string | null>(null)
     const [loadingOlder, setLoadingOlder] = useState(false)
+    const [aiUpdating, setAiUpdating] = useState(false)
     const messagesContainerRef = useRef<HTMLDivElement>(null)
+
+    const isAiPaused = Boolean(conversation?.ai_paused_until && new Date(conversation.ai_paused_until).getTime() > Date.now())
+    const isEscalated = conversation?.ai_playbook_status === "escalated"
+
+    const handleAiAction = async (action: "pause_24h" | "resume" | "dismiss_draft") => {
+        if (!conversationId || aiUpdating) return
+        setAiUpdating(true)
+        try {
+            const res = await fetch(`/api/inbox/conversations/${conversationId}/ai`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action }),
+            })
+            const data = await res.json()
+            if (res.ok && data?.conversation && onConversationPatch) {
+                onConversationPatch(data.conversation)
+            }
+        } catch {}
+        setAiUpdating(false)
+    }
 
     useEffect(() => {
         if (!conversationId) return
@@ -154,9 +177,16 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                 })
             })
 
-            if (!res.ok) {
+                if (!res.ok) {
                 setMessages(prev => prev.filter(m => m.id !== tempId))
                 if (text === inputText) setInputText(trimmed)
+            } else if (onConversationPatch) {
+                onConversationPatch({
+                    ai_paused_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+                    ai_draft_reply: null,
+                    ai_escalation_reason: null,
+                    ...(isEscalated ? { ai_playbook_status: "idle" } : {}),
+                })
             }
         } catch (e) {
             console.error("Send failed", e)
@@ -212,7 +242,31 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                         </div>
                     </div>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
+                    {conversation && (
+                        <button
+                            type="button"
+                            disabled={aiUpdating}
+                            onClick={() => void handleAiAction(isAiPaused || isEscalated ? "resume" : "pause_24h")}
+                            title={isEscalated ? conversation.ai_escalation_reason || "Escalated to you" : isAiPaused ? "Click to resume AI" : "Click to pause AI for 24h"}
+                            className={cn(
+                                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                                isEscalated
+                                    ? "border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
+                                    : isAiPaused
+                                        ? "border-border bg-muted text-muted-foreground hover:text-foreground"
+                                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+                            )}
+                        >
+                            {isEscalated ? (
+                                <><AlertTriangle className="w-3 h-3" /><span>Needs You · Resume AI</span></>
+                            ) : isAiPaused ? (
+                                <><PauseCircle className="w-3 h-3" /><span>AI Paused · Resume</span></>
+                            ) : (
+                                <><PlayCircle className="w-3 h-3" /><span>AI Active · Pause</span></>
+                            )}
+                        </button>
+                    )}
                     <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground hidden md:flex" aria-label="Call"><Phone className="w-4 h-4" /></Button>
                     <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground hidden md:flex" aria-label="Video"><Video className="w-4 h-4" /></Button>
                     <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground" aria-label="More"><MoreVertical className="w-4 h-4" /></Button>
@@ -259,10 +313,15 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                                     )}
                                     <div className="whitespace-pre-wrap">{msg.content}</div>
                                     <div className={cn(
-                                        "text-[10px] mt-1 opacity-70",
-                                        isMe ? "text-primary-foreground/70 text-right" : "text-muted-foreground"
+                                        "text-[10px] mt-1 opacity-70 flex items-center gap-1.5",
+                                        isMe ? "text-primary-foreground/70 justify-end" : "text-muted-foreground"
                                     )}>
-                                        {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        {msg.sender_type === "bot" && (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-black/20 px-1 py-0.2 text-[9px] font-semibold">
+                                                <Bot className="w-2.5 h-2.5" /> AI/Rule
+                                            </span>
+                                        )}
+                                        <span>{new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                     </div>
                                 </div>
                             </div>
@@ -289,6 +348,30 @@ export function ChatWindow({ conversationId, recipientId, recipientName, platfor
                         {automations.length === 0 && (
                             <div className="px-3 py-4 text-center text-muted-foreground text-xs">No automations found.</div>
                         )}
+                    </div>
+                </div>
+            )}
+
+            {/* Shadow Mode AI Draft Review Bar */}
+            {conversation?.ai_draft_reply && (
+                <div className="mx-3 md:mx-4 mb-2 rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 space-y-2 shrink-0">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-purple-400">
+                        <span className="flex items-center gap-1.5"><Bot className="w-3.5 h-3.5" /> Shadow AI Draft</span>
+                        <button type="button" onClick={() => void handleAiAction("dismiss_draft")} className="text-muted-foreground hover:text-foreground">
+                            <X className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+                    <p className="text-xs text-foreground whitespace-pre-wrap">{conversation.ai_draft_reply}</p>
+                    <div className="flex items-center gap-2">
+                        <Button size="sm" className="h-7 text-xs" onClick={() => void handleSendMessage(conversation.ai_draft_reply!)} disabled={sending}>
+                            Send now
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setInputText(conversation.ai_draft_reply!); void handleAiAction("dismiss_draft") }}>
+                            Edit
+                        </Button>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" onClick={() => void handleAiAction("dismiss_draft")}>
+                            Dismiss
+                        </Button>
                     </div>
                 </div>
             )}

@@ -12,13 +12,13 @@ import type { Conversation, InboxPlatform } from "@/types/db"
 interface ConversationListProps {
   userId: string
   selectedId: string | null
-  onSelect: (id: string, username: string, recipientId: string, platform: InboxPlatform) => void
+  onSelect: (conv: Conversation) => void
 }
 
 export function ConversationList({ userId, selectedId, onSelect }: ConversationListProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
-  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform>("all")
+  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you">("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -49,7 +49,7 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
         paginated: "true",
         limit: "30",
       })
-      if (platformFilter !== "all") params.set("platform", platformFilter)
+      if (platformFilter !== "all" && platformFilter !== "needs_you") params.set("platform", platformFilter)
       if (searchQuery.trim()) params.set("search", searchQuery.trim())
       if (opts?.cursor) params.set("cursor", opts.cursor)
 
@@ -100,7 +100,11 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
 
   const filteredConversations = useMemo(() => {
     return conversations.filter((c) => {
-      if (platformFilter !== "all" && c.platform !== platformFilter) return false
+      if (platformFilter === "needs_you") {
+        if (c.ai_playbook_status !== "escalated" && !c.ai_draft_reply) return false
+      } else if (platformFilter !== "all" && c.platform !== platformFilter) {
+        return false
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         const matchesName = c.recipient_username.toLowerCase().includes(q)
@@ -124,19 +128,19 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
             <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
           </Button>
         </div>
-        <div className="flex items-center gap-1.5 p-1 bg-muted rounded-lg text-xs">
-          {(["all", "instagram", "facebook"] as const).map((p) => (
+        <div className="flex items-center gap-1 p-1 bg-muted rounded-lg text-xs">
+          {(["all", "needs_you", "instagram", "facebook"] as const).map((p) => (
             <button
               key={p}
               onClick={() => setPlatformFilter(p)}
               className={cn(
-                "flex-1 py-1 rounded-md text-center font-medium capitalize transition-colors",
+                "flex-1 py-1 rounded-md text-center font-medium transition-colors",
                 platformFilter === p
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              {p === "all" ? "All" : p === "instagram" ? "Instagram" : "Messenger"}
+              {p === "all" ? "All" : p === "needs_you" ? "Needs You" : p === "instagram" ? "IG" : "FB"}
             </button>
           ))}
         </div>
@@ -163,7 +167,7 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
             return (
               <div
                 key={conv.id}
-                onClick={() => onSelect(conv.id, conv.recipient_username, conv.recipient_id.toString(), conv.platform)}
+                onClick={() => onSelect(conv)}
                 className={cn(
                   "p-2.5 rounded-lg flex items-center gap-3 cursor-pointer transition-colors border",
                   isSelected ? "bg-accent border-border" : "border-transparent hover:bg-accent/60"
@@ -181,13 +185,25 @@ export function ConversationList({ userId, selectedId, onSelect }: ConversationL
                   </span>
                 </div>
                 <div className="flex-1 min-w-0 text-left">
-                  <div className="flex items-center justify-between mb-0.5">
+                  <div className="flex items-center justify-between mb-0.5 gap-1">
                     <span className="font-semibold text-xs truncate text-foreground">
                       {conv.recipient_username}
                     </span>
-                    <span className="text-[10px] text-muted-foreground whitespace-nowrap ml-1">
-                      {new Date(conv.last_message_at).toLocaleDateString([], { month: "short", day: "numeric" })}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {conv.ai_playbook_status === "escalated" && (
+                        <span className="rounded bg-amber-500/15 text-amber-500 px-1.5 py-0.5 text-[9px] font-semibold">
+                          Needs You
+                        </span>
+                      )}
+                      {conv.ai_draft_reply && conv.ai_playbook_status !== "escalated" && (
+                        <span className="rounded bg-purple-500/15 text-purple-400 px-1.5 py-0.5 text-[9px] font-semibold">
+                          AI Draft
+                        </span>
+                      )}
+                      <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                        {new Date(conv.last_message_at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                      </span>
+                    </div>
                   </div>
                   <p className="text-[11px] text-muted-foreground truncate">
                     {conv.last_message_snippet || "Open to view conversation"}
