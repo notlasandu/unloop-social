@@ -161,7 +161,6 @@ export async function mineVoiceExamplesFromHistory(
     generation_config: {
       temperature: 0.2,
       max_output_tokens: 4096,
-      thinking_level: "minimal",
     },
     response_format: { type: "text", mime_type: "application/json", schema: CURATION_SCHEMA },
     store: false,

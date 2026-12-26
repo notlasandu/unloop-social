@@ -146,7 +146,7 @@ async function runStructuredInteraction(
     generation_config: {
       temperature,
       max_output_tokens: maxOutputTokens,
-      thinking_level: "minimal",
+      ...(/flash-lite/i.test(model) ? { thinking_level: "minimal" as const } : {}),
     },
     response_format: {
       type: "text",
