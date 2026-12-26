@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Brain, Check, Copy, Database, Flame, KeyRound, MessageSquare, Plus, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react"
+import { Brain, Check, ChevronDown, ChevronRight, Copy, Database, Flame, KeyRound, MessageSquare, Plus, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import { DEFAULT_SCORING_CONFIG, normalizeScoringConfig, type AiScoringConfig } from "@/lib/ai-scoring-config"
@@ -86,6 +86,9 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const [modelOptions, setModelOptions] = useState<GeminiModelOption[]>(DEFAULT_GEMINI_MODELS)
 
   const [voiceExamples, setVoiceExamples] = useState<VoiceExampleItem[]>([])
+  const [showQuotaDetails, setShowQuotaDetails] = useState(false)
+  const [loadingQuotaDetails, setLoadingQuotaDetails] = useState(false)
+  const [quotaDetails, setQuotaDetails] = useState<any>(null)
   const [voiceFilter, setVoiceFilter] = useState<"all" | "active" | "pending">("all")
   const [miningVoice, setMiningVoice] = useState(false)
   const [voiceStatusMsg, setVoiceStatusMsg] = useState("")
@@ -219,6 +222,20 @@ export function AssistantSettings({ userId }: { userId: string }) {
   const embeddingModels = modelOptions.filter((m) => hasCap(m, "embedding"))
   const transcribeModels = modelOptions.filter((m) => hasCap(m, "transcribe"))
   const selectedModelMeta = modelOptions.find((m) => m.id === aiModel)
+
+  const handleToggleQuotaDetails = async () => {
+    const next = !showQuotaDetails
+    setShowQuotaDetails(next)
+    if (next && !quotaDetails && userId) {
+      setLoadingQuotaDetails(true)
+      try {
+        const res = await fetch(`/api/ai/quota?userId=${userId}`)
+        const data = await res.json()
+        if (res.ok) setQuotaDetails(data)
+      } catch {}
+      setLoadingQuotaDetails(false)
+    }
+  }
 
   const handleMineVoicePool = async () => {
     if (miningVoice || !userId) return
@@ -781,6 +798,60 @@ export function AssistantSettings({ userId }: { userId: string }) {
             <span>{quota.throttledReason}</span>
           </div>
         )}
+
+        <div className="pt-2 border-t border-border/60">
+          <button
+            type="button"
+            onClick={() => void handleToggleQuotaDetails()}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            {showQuotaDetails ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            <span>Saved DB Quotas &amp; Today&apos;s Pipeline Usage</span>
+          </button>
+
+          {showQuotaDetails && (
+            <div className="mt-3 rounded-lg border border-border/70 bg-background/50 p-3.5 space-y-3 text-xs">
+              {loadingQuotaDetails ? (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Spinner size="sm" />
+                  <span>Loading saved quota stats…</span>
+                </div>
+              ) : quotaDetails ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="rounded-md border border-border bg-background p-2.5">
+                      <span className="text-[10px] text-muted-foreground block">Primary RPD Used</span>
+                      <span className="font-mono font-semibold text-foreground">
+                        {quotaDetails.quota.requestsUsedToday} / {quotaDetails.dailyRequestBudget}
+                      </span>
+                    </div>
+                    <div className="rounded-md border border-border bg-background p-2.5">
+                      <span className="text-[10px] text-muted-foreground block">Tokens Used Today</span>
+                      <span className="font-mono font-semibold text-foreground">
+                        {quotaDetails.quota.tokensUsedToday.toLocaleString()} / {quotaDetails.dailyTokenBudget.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="rounded-md border border-border bg-background p-2.5">
+                      <span className="text-[10px] text-muted-foreground block">Decision Ignores / Esc</span>
+                      <span className="font-mono font-semibold text-foreground">
+                        {quotaDetails.breakdown.decisionIgnored} / {quotaDetails.breakdown.decisionEscalated}
+                      </span>
+                    </div>
+                    <div className="rounded-md border border-border bg-background p-2.5">
+                      <span className="text-[10px] text-muted-foreground block">Reset Date (PT)</span>
+                      <span className="font-mono font-semibold text-foreground">{quotaDetails.resetDate}</span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Synced with <code className="font-mono">users</code> &amp; <code className="font-mono">webhook_events</code>. Note: Google&apos;s <code className="font-mono">/v1beta/models</code> API only returns model metadata and token limits, not live RPM/RPD counters.
+                  </p>
+                </>
+              ) : (
+                <p className="text-muted-foreground">Could not load quota details.</p>
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Card 4: Contact Info & Voice Notes */}
