@@ -1007,45 +1007,60 @@ export async function POST(request: NextRequest) {
               const incomingMid = event.message?.mid
                 ? normalizeMessageId(event.message.mid)
                 : `mid_${Date.now()}_${Math.random()}`
-              const { data: insertedRows, error: insertErr } = await supabase
-                .from("messages")
-                .upsert(
-                  {
-                    id: incomingMid,
-                    conversation_id: conv.id,
-                    user_id: user.id,
-                    sender_id: senderId,
-                    sender_username: "User",
-                    content: savedContentOverride || triggerValue,
-                    platform: dmPlatform,
-                    sender_type: "contact",
-                    attachments: event.message?.attachments || null,
-                    is_from_instagram: !isFb,
-                  },
-                  { onConflict: "id", ignoreDuplicates: true },
-                )
-                .select("id")
               conv._incomingMid = incomingMid
-              if (insertErr) {
-                console.error("[webhook] messages upsert error:", insertErr)
-                void supabase.from("webhook_events").insert({
-                  event_type: "webhook_message_save_error",
-                  user_id: user.id,
-                  data: {
-                    conversationId: conv.id,
-                    incomingMid,
-                    message: insertErr.message,
-                    code: insertErr.code || null,
-                    details: insertErr.details || null,
-                    hint: insertErr.hint || null,
-                  },
-                })
-              } else if (event.message?.mid && (!insertedRows || insertedRows.length === 0)) {
+
+              const { data: existingMsg } = event.message?.mid
+                ? await supabase.from("messages").select("id").eq("id", incomingMid).maybeSingle()
+                : { data: null }
+
+              if (existingMsg) {
                 conv._isDuplicate = true
+              } else {
+                const { error: insertErr } = await supabase.from("messages").insert({
+                  id: incomingMid,
+                  conversation_id: conv.id,
+                  user_id: user.id,
+                  sender_id: senderId,
+                  sender_username: "User",
+                  content: savedContentOverride || triggerValue,
+                  platform: dmPlatform,
+                  sender_type: "contact",
+                  attachments: event.message?.attachments || null,
+                  is_from_instagram: !isFb,
+                })
+                if (insertErr) {
+                  if (insertErr.code === "23505" && event.message?.mid) {
+                    conv._isDuplicate = true
+                  } else {
+                    console.error("[webhook] messages insert error:", insertErr)
+                    await supabase.from("webhook_events").insert({
+                      event_type: "webhook_message_save_error",
+                      user_id: user.id,
+                      data: {
+                        conversationId: conv.id,
+                        incomingMid,
+                        message: insertErr.message,
+                        code: insertErr.code || null,
+                        details: insertErr.details || null,
+                        hint: insertErr.hint || null,
+                      },
+                    })
+                  }
+                }
               }
             }
-          } catch (err) {
+          } catch (err: any) {
             console.error("[webhook] Failed to save incoming message", err)
+            try {
+              await supabase.from("webhook_events").insert({
+                event_type: "webhook_message_save_error",
+                user_id: user.id,
+                data: {
+                  message: String(err?.message || err || "").slice(0, 300),
+                  stack: String(err?.stack || "").slice(0, 300),
+                },
+              })
+            } catch {}
           }
           return conv
           })()
