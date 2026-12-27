@@ -220,7 +220,8 @@ async function verifyFollowStatus(
     return { status: 'not_following', follows: false }
   }
   try {
-    const url = `https://graph.facebook.com/v21.0/${igScopedId}?fields=is_user_follow_business&access_token=${pageAccessToken}`
+    const rawToken = decryptApiKey(pageAccessToken) || pageAccessToken
+    const url = `https://graph.facebook.com/v21.0/${igScopedId}?fields=is_user_follow_business&access_token=${encodeURIComponent(rawToken)}`
     const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
     if (!response.ok) {
       const errorText = await response.text()

@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { encryptApiKey } from "@/lib/secret-crypto"
+import { verifyInstaSession } from "@/lib/session-server"
 import { cookies } from "next/headers"
 
 export async function POST(request: NextRequest) {
@@ -11,20 +13,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing page info" }, { status: 400 })
     }
 
-    // Get the user ID from the session cookie
+    // Get the user ID from the signed session cookie
     const cookieStore = await cookies()
-    const sessionCookie = cookieStore.get("insta_session")
-    
-    if (!sessionCookie) {
+    const session = verifyInstaSession(cookieStore.get("insta_session")?.value)
+
+    if (!session?.userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
-    
-    const session = JSON.parse(sessionCookie.value)
-    const fbUserId = session.userId
 
-    if (!fbUserId) {
-      return NextResponse.json({ error: "Invalid session" }, { status: 401 })
-    }
+    const fbUserId = session.userId
 
     // Check if an Instagram Business Account is linked to this Facebook Page
     let igBusinessAccountId = null
@@ -48,7 +45,7 @@ export async function POST(request: NextRequest) {
     const supabase = await getSupabaseServerClient()
 
     const updates: any = {
-      access_token: pageAccessToken, // The Master Token!
+      access_token: encryptApiKey(pageAccessToken),
       token_expires_at: null, // Page access tokens generated this way are usually long-lived/non-expiring
       updated_at: new Date().toISOString(),
       page_id: pageId,

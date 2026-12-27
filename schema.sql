@@ -295,10 +295,10 @@ DROP POLICY IF EXISTS "Public Uploads" ON storage.objects;
 DROP POLICY IF EXISTS "Public Viewing" ON storage.objects;
 DROP POLICY IF EXISTS "Public Deletion" ON storage.objects;
 
--- Create policies for storage
+-- Create policies for storage (uploads & deletions restricted to service_role)
 CREATE POLICY "Public Uploads"
 ON storage.objects FOR INSERT
-TO public
+TO service_role
 WITH CHECK (bucket_id = 'reels');
 
 CREATE POLICY "Public Viewing"
@@ -308,7 +308,7 @@ USING (bucket_id = 'reels');
 
 CREATE POLICY "Public Deletion"
 ON storage.objects FOR DELETE
-TO public
+TO service_role
 USING (bucket_id = 'reels');
 
 -- =========================================================================

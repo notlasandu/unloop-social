@@ -1,3 +1,5 @@
+import { decryptApiKey } from "./secret-crypto"
+
 const IG_GRAPH = "https://graph.facebook.com/v21.0"
 const FB_GRAPH = "https://graph.facebook.com/v21.0"
 
@@ -35,8 +37,9 @@ const CONVERSATION_REJECTION_RE =
 
 async function post(path: string, token: string, body: any, platform: 'ig' | 'fb' = 'ig'): Promise<SendResult> {
   const graphUrl = platform === 'fb' ? FB_GRAPH : IG_GRAPH;
+  const rawToken = decryptApiKey(token) || token;
   try {
-    const res = await fetch(`${graphUrl}/${path}?access_token=${encodeURIComponent(token)}`, {
+    const res = await fetch(`${graphUrl}/${path}?access_token=${encodeURIComponent(rawToken)}`, {
       method: "POST",
       signal: AbortSignal.timeout(15000),
       headers: { "Content-Type": "application/json" },
@@ -216,8 +219,9 @@ export async function replyToComment(token: string, commentId: string, message: 
 
 export async function fetchProfile(token: string, userId: string, platform: 'ig' | 'fb' = 'ig'): Promise<{ username?: string; name?: string } | null> {
   const graphUrl = platform === 'fb' ? FB_GRAPH : IG_GRAPH;
+  const rawToken = decryptApiKey(token) || token;
   try {
-    const res = await fetch(`${graphUrl}/${userId}?fields=username,name,first_name,last_name&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(5000) })
+    const res = await fetch(`${graphUrl}/${userId}?fields=username,name,first_name,last_name&access_token=${encodeURIComponent(rawToken)}`, { signal: AbortSignal.timeout(5000) })
     const json = await res.json()
     if (!res.ok || json.error) return null
     if (platform === 'fb' && !json.username && json.first_name) {
@@ -231,8 +235,9 @@ export async function fetchProfile(token: string, userId: string, platform: 'ig'
 
 export async function verifyIdOwnership(token: string, id: string, platform: 'ig' | 'fb' = 'ig'): Promise<boolean> {
   const graphUrl = platform === 'fb' ? FB_GRAPH : IG_GRAPH;
+  const rawToken = decryptApiKey(token) || token;
   try {
-    const res = await fetch(`${graphUrl}/${id}?fields=id&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(5000) })
+    const res = await fetch(`${graphUrl}/${id}?fields=id&access_token=${encodeURIComponent(rawToken)}`, { signal: AbortSignal.timeout(5000) })
     return res.ok
   } catch {
     return false

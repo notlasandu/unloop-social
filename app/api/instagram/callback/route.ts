@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { encryptApiKey } from "@/lib/secret-crypto"
+import { signInstaSession } from "@/lib/session-server"
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams
@@ -98,7 +100,7 @@ export async function POST(request: NextRequest) {
 
     const updates: any = {
       username: fbUserName,
-      access_token: userAccessToken, // We store the user token temporarily
+      access_token: encryptApiKey(userAccessToken),
       token_expires_at: null,
       updated_at: new Date().toISOString(),
       page_id: null,
@@ -120,8 +122,9 @@ export async function POST(request: NextRequest) {
       profilePic: null,
       pages: pagesData.data 
     })
-    response.cookies.set("insta_session", JSON.stringify({ username: fbUserName, userId: fbUserId }), {
+    response.cookies.set("insta_session", signInstaSession({ username: fbUserName, userId: String(fbUserId) }), {
       path: "/",
+      httpOnly: true,
       maxAge: 5184000,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
