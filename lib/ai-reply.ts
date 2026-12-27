@@ -228,16 +228,48 @@ async function runStructuredInteraction(
   let rawText = interaction.output_text?.trim()
   if (!rawText) return null
   let parsed: Omit<StructuredAiReplyResult, "tokensUsed">
+  let extraTokens = 0
   try {
     parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
   } catch {
     // Retry once with higher output token cap in case JSON truncated mid-string
+    extraTokens += interaction.usage?.total_tokens ?? 0
     interaction = await callApi(!modelsWithoutMinimalThinking.has(model), Math.max(maxOutputTokens, 768))
     rawText = interaction.output_text?.trim()
     if (!rawText) return null
     parsed = JSON.parse(rawText) as Omit<StructuredAiReplyResult, "tokensUsed">
   }
-  const tokensUsed = interaction.usage?.total_tokens ?? 0
+
+  // If the model returned action="reply" with empty reply text, retry once with explicit reminder
+  if (parsed.action === "reply" && !parsed.reply?.trim()) {
+    extraTokens += interaction.usage?.total_tokens ?? 0
+    const retryInteraction = await ai.interactions.create({
+      model,
+      system_instruction: STATIC_SYSTEM_INSTRUCTION,
+      input: `${promptInput}\n\nIMPORTANT: Your previous JSON had action="reply" with an empty "reply" field. You MUST provide a non-empty "reply" string.`,
+      generation_config: {
+        temperature: Math.max(temperature, 0.25),
+        max_output_tokens: Math.max(maxOutputTokens, 512),
+        ...(!modelsWithoutMinimalThinking.has(model) ? { thinking_level: "minimal" as const } : {}),
+      },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: RESPONSE_JSON_SCHEMA,
+      },
+      store: false,
+    })
+    const retryText = retryInteraction.output_text?.trim()
+    if (retryText) {
+      try {
+        parsed = JSON.parse(retryText) as Omit<StructuredAiReplyResult, "tokensUsed">
+        interaction = retryInteraction
+      } catch {
+        // Keep first parsed object if retry JSON fails
+      }
+    }
+  }
+  const tokensUsed = (interaction.usage?.total_tokens ?? 0) + extraTokens
 
   return {
     ...parsed,

@@ -20,6 +20,7 @@ export interface DelayedAiDmPayload {
   needsContactOrLink?: boolean
   diagnosticAlreadySent?: boolean
   skipVoicePool?: boolean
+  shouldUpdateSummary?: boolean
   traceId?: string | null
 }
 

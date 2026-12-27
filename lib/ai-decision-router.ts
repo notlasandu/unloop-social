@@ -15,6 +15,7 @@ export interface IncomingDmDecisionResult {
   needsRuleLookup: boolean
   needsContactOrLink: boolean
   isAiIdentityQuestion: boolean
+  shouldUpdateSummaryAndScore: boolean
   potentialScore: number | null
   heatScore: number | null
   confidence: number
@@ -52,6 +53,7 @@ export async function evaluateIncomingDmDecision(params: {
     needsRuleLookup: false,
     needsContactOrLink: false,
     isAiIdentityQuestion: false,
+    shouldUpdateSummaryAndScore: true,
     potentialScore: null,
     heatScore: null,
     confidence: 0,
@@ -111,6 +113,15 @@ export async function evaluateIncomingDmDecision(params: {
       criteria: {
         yes: "Asks whether the responder is AI, a chatbot, or a human.",
         no: "Not asking about AI/bot identity.",
+      },
+    },
+    has_new_business_facts: {
+      type: "choice" as const,
+      instructions:
+        "Does the NEW CUSTOMER DM reveal new business or buying facts worth updating the CRM summary or Fit/Heat score?",
+      criteria: {
+        yes: "Reveals business type, team/order volume, bottleneck, timeline, budget, clear buying intent, or clear disqualification.",
+        no: "Greeting ('hi'), video compliment ('patta videos'), casual small talk, short acknowledgment ('ok', 'thanks'), or repeated info with no new business facts.",
       },
     },
   }
@@ -173,6 +184,7 @@ export async function evaluateIncomingDmDecision(params: {
   const ruleAns = res.answers?.needs_rule_lookup
   const linkAns = res.answers?.needs_contact_or_link
   const identityAns = res.answers?.is_ai_identity_question
+  const factsAns = res.answers?.has_new_business_facts
   const potentialAns = res.answers?.potential
   const heatAns = res.answers?.heat
   const tokensUsed = res.usage?.total_tokens ?? 0
@@ -208,6 +220,7 @@ export async function evaluateIncomingDmDecision(params: {
     needsRuleLookup: ruleAns?.type === "choice" ? ruleAns.choice === "yes" : true,
     needsContactOrLink: linkAns?.type === "choice" ? linkAns.choice === "yes" : true,
     isAiIdentityQuestion: identityAns?.type === "choice" ? identityAns.choice === "yes" && identityAns.confidence >= 0.65 : false,
+    shouldUpdateSummaryAndScore: factsAns?.type === "choice" ? factsAns.choice === "yes" && factsAns.confidence >= 0.60 : true,
     potentialScore,
     heatScore,
     confidence,

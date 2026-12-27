@@ -348,10 +348,22 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         user_id: user.id,
         data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: aiResult.reason },
       }),
+      updateAgentTrace({
+        supabase,
+        traceId: payload.traceId,
+        status: "failed",
+        appendSteps: [{ id: "delivery", label: "Rate Limited (Daily)", status: "failed", detail: aiResult.reason, ts: new Date().toISOString() }],
+      }),
     ])
     return { status: "aborted", detail: "gemini_daily_429" }
   }
   if (aiResult.rateLimited === "minute") {
+    await updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      status: "failed",
+      appendSteps: [{ id: "delivery", label: "Rate Limited (Minute)", status: "failed", detail: aiResult.reason, ts: new Date().toISOString() }],
+    })
     return { status: "rate_limited", detail: "gemini_minute_429" }
   }
 
@@ -446,19 +458,49 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         await sendTextDM(user.access_token, { id: conv.recipient_id }, textWithLink, undefined, payload.platform)
       }
       const matchedPlaybook = normalizePlaybook(matched.follow_up_steps)
-      await supabase
-        .from("conversations")
-        .update({
-          active_automation_id: matched.id,
-          ai_playbook_status: matchedPlaybook?.enabled ? "active" : "idle",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", conv.id)
+      await Promise.all([
+        supabase
+          .from("conversations")
+          .update({
+            active_automation_id: matched.id,
+            ai_playbook_status: matchedPlaybook?.enabled ? "active" : "idle",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", conv.id),
+        updateAgentTrace({
+          supabase,
+          traceId: payload.traceId,
+          status: "completed",
+          appendSteps: [
+            {
+              id: "delivery",
+              label: "Triggered Rule",
+              status: "done",
+              detail: matched.name,
+              ts: new Date().toISOString(),
+            },
+          ],
+        }),
+      ])
       return { status: "triggered_automation", detail: matched.name }
     }
   }
 
   if (aiResult.action !== "reply" || !aiResult.reply) {
+    await updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      status: "failed",
+      appendSteps: [
+        {
+          id: "delivery",
+          label: "Aborted",
+          status: "failed",
+          detail: "Model returned empty reply text",
+          ts: new Date().toISOString(),
+        },
+      ],
+    })
     return { status: "ignored", detail: "empty_reply" }
   }
 
@@ -657,8 +699,11 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     }),
   ])
 
-  if (user.ai_summary_model?.trim() || user.ai_fallback_model?.trim()) {
-    await updateRollingLeadSummary({
+  const shouldRunSummary =
+    payload.shouldUpdateSummary !== false || Boolean(cardResult?.ok) || !conv.ai_lead_summary
+
+  if (shouldRunSummary && (user.ai_summary_model?.trim() || user.ai_fallback_model?.trim())) {
+    const sumRes = await updateRollingLeadSummary({
       supabase,
       conversationId: conv.id,
       userId: user.id,
@@ -666,7 +711,34 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
       summaryModel: user.ai_summary_model || user.ai_fallback_model,
       fallbackModel: user.ai_fallback_model || user.ai_model,
       previousSummary: conv.ai_lead_summary,
-      recentTurns: [...mergedTurns, { role: "assistant", content: finalReply }],
+      recentTurns: [...mergedTurns, { role: "assistant", content: finalReply || trackedDiagUrl || "" }],
+    })
+    await updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      appendSteps: [
+        {
+          id: "lead_summary",
+          label: "Lead Summary",
+          status: sumRes.summary ? "done" : "failed",
+          detail: sumRes.summary ? "Updated CRM summary" : sumRes.error || "Summary update failed",
+          ts: new Date().toISOString(),
+        },
+      ],
+    })
+  } else if (!shouldRunSummary) {
+    await updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      appendSteps: [
+        {
+          id: "lead_summary",
+          label: "Lead Summary",
+          status: "skipped",
+          detail: "No new business facts (Decision 2 gated)",
+          ts: new Date().toISOString(),
+        },
+      ],
     })
   }
 

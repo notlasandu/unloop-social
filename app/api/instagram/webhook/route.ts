@@ -1277,6 +1277,7 @@ export async function POST(request: NextRequest) {
                           let needsRuleLookup = true
                           let needsContactOrLink = true
                           let isAiIdentityQuestion = false
+                          let shouldUpdateSummaryAndScore = true
                           let potentialScore: number | null = convState?.ai_potential_score ?? null
                           let heatScore: number | null = convState?.ai_heat_score ?? null
                           let nonLeadReplies = convState?.ai_non_lead_replies ?? 0
@@ -1310,12 +1311,18 @@ export async function POST(request: NextRequest) {
                             needsRuleLookup = decision.needsRuleLookup
                             needsContactOrLink = decision.needsContactOrLink
                             isAiIdentityQuestion = decision.isAiIdentityQuestion
-                            if (decision.potentialScore != null) {
+                            shouldUpdateSummaryAndScore = decision.shouldUpdateSummaryAndScore
+
+                            // Freeze existing Fit/Heat scores on casual/non-substantive messages
+                            const hasExistingScores =
+                              convState?.ai_potential_score != null && convState?.ai_heat_score != null
+                            const allowScoreUpdate = shouldUpdateSummaryAndScore || !hasExistingScores
+                            if (allowScoreUpdate && decision.potentialScore != null) {
                               potentialScore = convState?.ai_diagnostic_data
                                 ? Math.max(potentialScore ?? 0, decision.potentialScore)
                                 : decision.potentialScore
                             }
-                            if (decision.heatScore != null) {
+                            if (allowScoreUpdate && decision.heatScore != null) {
                               heatScore = convState?.ai_diagnostic_data
                                 ? Math.max(heatScore ?? 0, decision.heatScore)
                                 : decision.heatScore
@@ -1325,7 +1332,7 @@ export async function POST(request: NextRequest) {
                               id: "decision_2",
                               label: "Decision 2 Pre-Router",
                               status: "done",
-                              detail: `route=${route}${potentialScore != null ? ` · Fit ${potentialScore}/5 · Heat ${heatScore}/5` : ""}${isAiIdentityQuestion ? " · AI identity" : ""}`,
+                              detail: `route=${route}${potentialScore != null ? ` · Fit ${potentialScore}/5 · Heat ${heatScore}/5` : ""}${isAiIdentityQuestion ? " · AI identity" : ""}${!shouldUpdateSummaryAndScore ? " · summary/score frozen" : ""}`,
                               meta: {
                                 model: decisionModel,
                                 route,
@@ -1334,6 +1341,7 @@ export async function POST(request: NextRequest) {
                                 needsRuleLookup,
                                 needsContactOrLink,
                                 isAiIdentityQuestion,
+                                shouldUpdateSummaryAndScore,
                                 diagnosticAlreadySent,
                                 tokensUsed: decision.tokensUsed,
                               },
@@ -1540,6 +1548,7 @@ export async function POST(request: NextRequest) {
                                 needsContactOrLink,
                                 diagnosticAlreadySent,
                                 skipVoicePool: isAiIdentityQuestion,
+                                shouldUpdateSummary: shouldUpdateSummaryAndScore,
                                 traceId,
                               },
                               { delaySeconds, requestOrigin: request.nextUrl.origin },
