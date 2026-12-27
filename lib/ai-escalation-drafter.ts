@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai"
 import { retrieveVoiceExamples } from "./ai-voice-pool"
+import { logServerError } from "./error-logger"
 
 /**
  * Generates a high-reasoning suggested reply for a conversation (either automatically
@@ -115,7 +116,14 @@ export async function generateEscalationDraft(params: {
 
     return draft
   } catch (err: any) {
-    console.warn("[escalation-drafter] Failed:", String(err?.message || err || "").slice(0, 140))
+    await logServerError({
+      supabase: params.supabase,
+      eventType: "ai_escalation_draft_error",
+      scope: "escalation-drafter",
+      userId: params.userId,
+      error: err,
+      data: { conversationId: params.conversationId, model },
+    })
     return null
   }
 }

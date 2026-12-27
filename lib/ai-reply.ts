@@ -39,6 +39,8 @@ export interface StructuredAiReplyInput {
   needsContactOrLink?: boolean
   diagnosticAlreadySent?: boolean
   skipVoicePool?: boolean
+  supabase?: any
+  userId?: number
   voiceExamples?: VoicePoolExample[] | null
   history: AiHistoryTurn[]
   talkativenessLevel: 1 | 2 | 3
@@ -402,6 +404,8 @@ export async function generateStructuredAIReply(
       diagnosticAlreadySent: params.diagnosticAlreadySent,
       lastAssistantMessage,
       incomingMessage,
+      supabase: params.supabase,
+      userId: params.userId,
     })
     result.tokensUsed += gate.tokensUsed
     if (!gate.pass) {
@@ -420,6 +424,8 @@ export async function generateStructuredAIReply(
               diagnosticAlreadySent: params.diagnosticAlreadySent,
               lastAssistantMessage,
               incomingMessage,
+              supabase: params.supabase,
+              userId: params.userId,
             })
             result.tokensUsed += gate2.tokensUsed
             if (!gate2.pass) {

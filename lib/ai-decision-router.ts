@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai"
 import type { AiScoringConfig } from "./ai-scoring-config"
+import { logServerError } from "./error-logger"
 
 export type IncomingDmRoute =
   | "business_reply"
@@ -43,6 +44,8 @@ export async function evaluateIncomingDmDecision(params: {
   recentHistory?: string | null
   diagnosticSummary?: string | null
   scoringConfig?: AiScoringConfig | null
+  supabase?: any
+  userId?: number
 }): Promise<IncomingDmDecisionResult> {
   const failClosedEscalate: IncomingDmDecisionResult = {
     route: "escalate",
@@ -143,11 +146,25 @@ export async function evaluateIncomingDmDecision(params: {
       try {
         res = await runWithModel("gemini-decision-1")
       } catch (fbErr: any) {
-        console.warn("[decision-router] Pre-router fallback failed; escalating:", String(fbErr?.message || fbErr || "").slice(0, 140))
+        void logServerError({
+          supabase: params.supabase,
+          eventType: "ai_decision_error",
+          scope: "decision-router",
+          userId: params.userId,
+          error: fbErr,
+          data: { stage: "pre_router_fallback", model: "gemini-decision-1" },
+        })
         return failClosedEscalate
       }
     } else {
-      console.warn("[decision-router] Pre-router error; escalating:", String(err?.message || err || "").slice(0, 140))
+      void logServerError({
+        supabase: params.supabase,
+        eventType: "ai_decision_error",
+        scope: "decision-router",
+        userId: params.userId,
+        error: err,
+        data: { stage: "pre_router", model: params.decisionModel },
+      })
       return failClosedEscalate
     }
   }
@@ -210,6 +227,8 @@ export async function evaluateDraftToneGate(params: {
   diagnosticAlreadySent?: boolean
   lastAssistantMessage?: string | null
   incomingMessage?: string | null
+  supabase?: any
+  userId?: number
 }): Promise<{ pass: boolean; failedChecks: string[]; tokensUsed: number }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey })
   const inputParts = [
@@ -266,7 +285,14 @@ export async function evaluateDraftToneGate(params: {
     }
     return { pass: failedChecks.length === 0, failedChecks, tokensUsed }
   } catch (err: any) {
-    console.warn("[decision-router] Tone gate skipped:", String(err?.message || err || "").slice(0, 120))
+    void logServerError({
+      supabase: params.supabase,
+      eventType: "ai_decision_error",
+      scope: "decision-router",
+      userId: params.userId,
+      error: err,
+      data: { stage: "tone_gate", model: params.toneGateModel },
+    })
     return { pass: true, failedChecks: [], tokensUsed: 0 }
   }
 }

@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai"
+import { logServerError } from "./error-logger"
 
 const MAX_AUDIO_BYTES = 6 * 1024 * 1024 // 6 MB guard for serverless memory
 
@@ -6,16 +7,13 @@ async function logTranscribeError(
   params: { supabase?: any; userId?: number; senderId?: string },
   detail: Record<string, any>,
 ) {
-  if (!params.supabase || !params.userId) return
-  try {
-    await params.supabase.from("webhook_events").insert({
-      event_type: "ai_transcribe_error",
-      user_id: params.userId,
-      data: { senderId: params.senderId || null, ...detail },
-    })
-  } catch {
-    // Non-fatal logging
-  }
+  await logServerError({
+    supabase: params.supabase,
+    eventType: "ai_transcribe_error",
+    scope: "ai-transcribe",
+    userId: params.userId ?? null,
+    data: { senderId: params.senderId || null, ...detail },
+  })
 }
 
 export interface TranscribeResult {

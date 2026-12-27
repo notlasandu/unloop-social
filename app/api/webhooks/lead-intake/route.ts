@@ -1,6 +1,7 @@
 import crypto from "crypto"
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { logServerError } from "@/lib/error-logger"
 
 interface LeadIntakePayload {
   source: "funnel_lead" | "guide_lead" | "booking_confirmed"
@@ -222,7 +223,11 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, matched: true, conversationId: conv.id })
   } catch (err: any) {
-    console.error("[webhooks/lead-intake] Error:", err)
+    await logServerError({
+      eventType: "diagnostic_lead_error",
+      scope: "webhooks/lead-intake",
+      error: err,
+    })
     return NextResponse.json({ error: err?.message || "Lead intake failed" }, { status: 500 })
   }
 }

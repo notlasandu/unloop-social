@@ -1296,6 +1296,8 @@ export async function POST(request: NextRequest) {
                               recentHistory,
                               diagnosticSummary: diagSummary,
                               scoringConfig,
+                              supabase,
+                              userId: user.id,
                             })
                             route = decision.route
                             needsRuleLookup = decision.needsRuleLookup

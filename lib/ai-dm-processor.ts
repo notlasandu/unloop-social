@@ -208,6 +208,8 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     needsContactOrLink: payload.needsContactOrLink,
     diagnosticAlreadySent: payload.diagnosticAlreadySent,
     skipVoicePool: payload.skipVoicePool,
+    supabase,
+    userId: user.id,
     voiceExamples,
     history: mergedTurns,
     talkativenessLevel: quota.effectiveLevel as 1 | 2 | 3,
