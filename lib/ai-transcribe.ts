@@ -60,7 +60,7 @@ export async function transcribeAudioAttachmentDetailed(params: {
 
     const base64Data = Buffer.from(arrayBuf).toString("base64")
 
-    const ai = new GoogleGenAI({ apiKey: key })
+    const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: "v1beta" } })
     const interaction = await ai.interactions.create({
       model,
       input: [
