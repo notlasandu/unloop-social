@@ -321,10 +321,10 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     traceUpdates.push({
       id: "decision_1",
       label: "Decision 1 Pre-Send Gate",
-      status: tm.gate1Passed ? "done" : tm.gate2Passed === false ? "failed" : "done",
+      status: tm.gate1Passed ? "done" : "failed",
       detail: tm.gate1Passed
         ? "Passed all checks (identity, scope, tone)"
-        : `Rewrite triggered (${(tm.gate1FailedChecks || []).join(", ")}) -> ${tm.gate2Passed === false ? "Escalated" : "Passed"}`,
+        : `Failed (${(tm.gate1FailedChecks || []).join(", ")}) -> Escalated`,
       meta: {
         model: user.ai_tone_gate_model || null,
         draft1: tm.initialDraft,
@@ -400,6 +400,9 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   }
 
   if (aiResult.action === "escalate") {
+    if (effectiveMode === "live") {
+      void sendSenderAction(user.access_token, conv.recipient_id, "typing_off", payload.platform)
+    }
     await Promise.all([
       supabase
         .from("conversations")

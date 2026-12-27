@@ -429,7 +429,7 @@ export async function generateStructuredAIReply(
     }
   }
 
-  // Optional 0-output-token pre-send quality gate + 1 targeted retry (escalate with draft if still failing)
+  // Optional 0-output-token pre-send quality gate: if Draft 1 fails, escalate with draft instead of rewriting
   const toneGateModel = params.toneGateModel?.trim()
   if (result?.action === "reply" && result.reply && toneGateModel) {
     const initialDraft = result.reply
@@ -457,47 +457,10 @@ export async function generateStructuredAIReply(
       gateTokens: gate.tokensUsed,
     }
     if (!gate.pass) {
-      try {
-        const retryPrompt = `${promptInput}\n\nCORRECTION (failed: ${gate.failedChecks.join(", ")}): Fix those exact issues. Keep it calm and concise, never deny being AI, stay strictly within workflow automation scope, do not repeat questions or already-sent links, and use simple English or light Singlish with zero laughs/slang.`
-        const retried = await executeTextModel(usedModel, 0.1, retryPrompt)
-        if (retried) {
-          retried.tokensUsed += result.tokensUsed
-          const rewrittenDraft = retried.reply
-          retried.traceMeta = {
-            ...result.traceMeta,
-            rewrittenDraft,
-          }
-          result = retried
-          if (result.action === "reply" && result.reply) {
-            const gate2 = await evaluateDraftToneGate({
-              apiKey,
-              toneGateModel,
-              draftReply: result.reply,
-              intent: params.intent || "business_reply",
-              diagnosticAlreadySent: params.diagnosticAlreadySent,
-              lastAssistantMessage,
-              incomingMessage,
-              supabase: params.supabase,
-              userId: params.userId,
-            })
-            result.tokensUsed += gate2.tokensUsed
-            result.traceMeta = {
-              ...result.traceMeta,
-              gate2Passed: gate2.pass,
-              gate2FailedChecks: gate2.failedChecks,
-              gateTokens: (result.traceMeta?.gateTokens || 0) + gate2.tokensUsed,
-            }
-            if (!gate2.pass) {
-              result = {
-                ...result,
-                action: "escalate",
-                reason: `Pre-send gate failed (${gate2.failedChecks.join(", ")})`,
-              }
-            }
-          }
-        }
-      } catch {
-        // Keep original if retry fails
+      result = {
+        ...result,
+        action: "escalate",
+        reason: `Pre-send gate failed (${gate.failedChecks.join(", ")})`,
       }
     }
   }
