@@ -20,6 +20,7 @@ export interface DelayedAiDmPayload {
   needsContactOrLink?: boolean
   diagnosticAlreadySent?: boolean
   skipVoicePool?: boolean
+  traceId?: string | null
 }
 
 export function computeHumanDelaySeconds(minSec = 15, maxSec = 25): number {

@@ -7,6 +7,7 @@ import { updateRollingLeadSummary } from "./ai-lead-summary"
 import { retrieveVoiceExamples } from "./ai-voice-pool"
 import { normalizeMessageId } from "./message-id"
 import { decryptApiKey } from "./secret-crypto"
+import { updateAgentTrace, type AgentTraceStep } from "./ai-trace"
 import type { DelayedAiDmPayload } from "./qstash"
 
 function nextMidnightPacificIso(): string {
@@ -178,6 +179,29 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
 
   const mergedTurns = mergeBurstTurns(chronological)
   const decryptedKey = decryptApiKey(user.groq_api_key)
+
+  await updateAgentTrace({
+    supabase,
+    traceId: payload.traceId,
+    model: activeTextModel,
+    replaceStep: {
+      id: "delay_queue",
+      label: "Human Delay Queue",
+      status: "done",
+      detail: `Completed (${effectiveMode} · ${payload.intent || "business_reply"})`,
+      ts: new Date().toISOString(),
+    },
+    appendSteps: [
+      {
+        id: "voice_pool",
+        label: "Voice Pool Retrieval",
+        status: payload.skipVoicePool ? "skipped" : "running",
+        detail: payload.skipVoicePool ? "Skipped for AI identity question" : "Matching similar past replies...",
+        ts: new Date().toISOString(),
+      },
+    ],
+  })
+
   const voiceExamples =
     user.ai_embedding_model?.trim() && !payload.skipVoicePool
       ? await retrieveVoiceExamples(supabase, {
@@ -188,6 +212,29 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
           limit: 3,
         })
       : []
+
+  await updateAgentTrace({
+    supabase,
+    traceId: payload.traceId,
+    replaceStep: {
+      id: "voice_pool",
+      label: "Voice Pool Retrieval",
+      status: payload.skipVoicePool ? "skipped" : "done",
+      detail: payload.skipVoicePool
+        ? "Skipped for AI identity question"
+        : `${voiceExamples.length} example${voiceExamples.length === 1 ? "" : "s"} matched`,
+      ts: new Date().toISOString(),
+    },
+    appendSteps: [
+      {
+        id: "drafting",
+        label: "Drafting Reply",
+        status: "running",
+        detail: `Generating with ${activeTextModel}...`,
+        ts: new Date().toISOString(),
+      },
+    ],
+  })
 
   const aiResult = await generateStructuredAIReply({
     apiKey: decryptedKey,
@@ -223,13 +270,72 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   })
 
   if (!aiResult) {
-    await supabase.from("webhook_events").insert({
-      event_type: "ai_reply_failed",
-      user_id: user.id,
-      data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: "gemini_null" },
-    })
+    await Promise.all([
+      supabase.from("webhook_events").insert({
+        event_type: "ai_reply_failed",
+        user_id: user.id,
+        data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: "gemini_null" },
+      }),
+      updateAgentTrace({
+        supabase,
+        traceId: payload.traceId,
+        status: "failed",
+        replaceStep: {
+          id: "drafting",
+          label: "Drafting Reply",
+          status: "failed",
+          detail: "Gemini returned null",
+          ts: new Date().toISOString(),
+        },
+      }),
+    ])
     return { status: "failed", detail: "gemini_null" }
   }
+
+  const traceUpdates: AgentTraceStep[] = [
+    {
+      id: "drafting",
+      label: "Drafting Reply",
+      status: "done",
+      detail: `${aiResult.action} (${aiResult.lang}) · ${aiResult.tokensUsed} tokens`,
+      meta: {
+        model: activeTextModel,
+        action: aiResult.action,
+        lang: aiResult.lang,
+        reason: aiResult.reason,
+        draft: aiResult.traceMeta?.initialDraft || aiResult.reply || null,
+        tokensUsed: aiResult.tokensUsed,
+      },
+      ts: new Date().toISOString(),
+    },
+  ]
+
+  if (aiResult.traceMeta) {
+    const tm = aiResult.traceMeta
+    traceUpdates.push({
+      id: "decision_1",
+      label: "Decision 1 Pre-Send Gate",
+      status: tm.gate1Passed ? "done" : tm.gate2Passed === false ? "failed" : "done",
+      detail: tm.gate1Passed
+        ? "Passed all checks (identity, scope, tone)"
+        : `Rewrite triggered (${(tm.gate1FailedChecks || []).join(", ")}) -> ${tm.gate2Passed === false ? "Escalated" : "Passed"}`,
+      meta: {
+        draft1: tm.initialDraft,
+        draft2: tm.rewrittenDraft,
+        gate1FailedChecks: tm.gate1FailedChecks,
+        gate2FailedChecks: tm.gate2FailedChecks,
+        gateTokens: tm.gateTokens,
+      },
+      ts: new Date().toISOString(),
+    })
+  }
+
+  await updateAgentTrace({
+    supabase,
+    traceId: payload.traceId,
+    appendSteps: traceUpdates,
+    addTokens: aiResult.tokensUsed,
+  })
 
   if (aiResult.rateLimited === "daily") {
     await Promise.all([
@@ -257,6 +363,20 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   }
 
   if (aiResult.action === "ignore") {
+    await updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      status: "ignored",
+      appendSteps: [
+        {
+          id: "delivery",
+          label: "Outcome",
+          status: "skipped",
+          detail: aiResult.reason || "Ignored",
+          ts: new Date().toISOString(),
+        },
+      ],
+    })
     return { status: "ignored", detail: aiResult.reason }
   }
 
@@ -275,6 +395,20 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         event_type: "ai_escalated",
         user_id: user.id,
         data: { conversationId: conv.id, recipient: conv.recipient_username, reason: aiResult.reason, tokensUsed: aiResult.tokensUsed },
+      }),
+      updateAgentTrace({
+        supabase,
+        traceId: payload.traceId,
+        status: "escalated",
+        appendSteps: [
+          {
+            id: "delivery",
+            label: "Escalated to Owner",
+            status: "done",
+            detail: aiResult.reason || "Needs your attention",
+            ts: new Date().toISOString(),
+          },
+        ],
       }),
     ])
     return { status: "escalated", detail: aiResult.reason }
@@ -328,21 +462,52 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     return { status: "ignored", detail: "empty_reply" }
   }
 
-  const finalReply = await wrapUntrackedLinks(aiResult.reply, {
-    userId: user.id,
-    automationId: conv.active_automation_id,
-    recipientId: conv.recipient_id,
-    recipientUsername: conv.recipient_username,
-    platform: payload.platform,
-    accessToken: user.access_token,
-  })
+  const rawDiagUrl = user.ai_diagnostic_url?.trim() || ""
+  const diagUrlBase = rawDiagUrl.replace(/\/+$/, "")
+  const containsDiagUrl = Boolean(
+    diagUrlBase &&
+      (aiResult.reply.includes(rawDiagUrl) || aiResult.reply.includes(diagUrlBase)),
+  )
+
+  let textBody = aiResult.reply
+  let trackedDiagUrl: string | null = null
+  if (containsDiagUrl && rawDiagUrl) {
+    const escaped = diagUrlBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    textBody = aiResult.reply
+      .replace(new RegExp(`${escaped}\\/?`, "g"), "")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+
+    trackedDiagUrl = await createTrackedLink(rawDiagUrl, {
+      userId: user.id,
+      automationId: conv.active_automation_id,
+      recipientId: conv.recipient_id,
+      recipientUsername: conv.recipient_username,
+      triggerSource: "ai_diagnostic_card",
+      platform: payload.platform,
+      accessToken: user.access_token,
+    })
+  }
+
+  const finalReply = textBody
+    ? await wrapUntrackedLinks(textBody, {
+        userId: user.id,
+        automationId: conv.active_automation_id,
+        recipientId: conv.recipient_id,
+        recipientUsername: conv.recipient_username,
+        platform: payload.platform,
+        accessToken: user.access_token,
+      })
+    : ""
 
   if (effectiveMode === "shadow") {
+    const shadowText = trackedDiagUrl ? [finalReply, trackedDiagUrl].filter(Boolean).join("\n\n") : finalReply
     await Promise.all([
       supabase
         .from("conversations")
         .update({
-          ai_draft_reply: finalReply,
+          ai_draft_reply: shadowText,
           updated_at: new Date().toISOString(),
         })
         .eq("id", conv.id),
@@ -350,6 +515,20 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         event_type: "ai_shadow_draft",
         user_id: user.id,
         data: { conversationId: conv.id, recipient: conv.recipient_username, lang: aiResult.lang, tokensUsed: aiResult.tokensUsed, reason: aiResult.reason },
+      }),
+      updateAgentTrace({
+        supabase,
+        traceId: payload.traceId,
+        status: "completed",
+        appendSteps: [
+          {
+            id: "delivery",
+            label: "Shadow Draft Saved",
+            status: "done",
+            detail: trackedDiagUrl ? "Draft + diagnostic link saved" : "Draft saved to composer",
+            ts: new Date().toISOString(),
+          },
+        ],
       }),
     ])
     return { status: "shadow_draft", detail: aiResult.reason }
@@ -360,33 +539,90 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   const typingJitterMs = 1500 + Math.floor(Math.random() * 2500)
   await new Promise((resolve) => setTimeout(resolve, typingJitterMs))
 
-  const sendResult = await sendTextDM(user.access_token, { id: conv.recipient_id }, finalReply, undefined, payload.platform)
-  if (!sendResult?.ok) {
-    return { status: "send_failed", detail: "meta_send_error" }
+  let sendResult: { ok: boolean; id?: string } = { ok: false }
+  if (finalReply) {
+    sendResult = await sendTextDM(user.access_token, { id: conv.recipient_id }, finalReply, undefined, payload.platform)
+    if (!sendResult?.ok && !trackedDiagUrl) {
+      await updateAgentTrace({
+        supabase,
+        traceId: payload.traceId,
+        status: "failed",
+        appendSteps: [{ id: "delivery", label: "Delivery", status: "failed", detail: "Meta sendTextDM failed", ts: new Date().toISOString() }],
+      })
+      return { status: "send_failed", detail: "meta_send_error" }
+    }
+  }
+
+  let cardResult: { ok: boolean; id?: string } | null = null
+  let diagCardPayload: { title: string; subtitle: string; buttons: Array<{ type: "web_url"; title: string; url: string }> } | null = null
+  if (trackedDiagUrl) {
+    diagCardPayload = {
+      title: "Free Business Diagnostic",
+      subtitle: "2-min breakdown so we can map your workflow automation",
+      buttons: [{ type: "web_url", title: "Open Diagnostic", url: trackedDiagUrl }],
+    }
+    cardResult = await sendCardDM(user.access_token, { id: conv.recipient_id }, diagCardPayload, payload.platform)
+    if (!cardResult?.ok) {
+      // Graceful fallback to plain tracked link if Meta rejects card template
+      const fbRes = await sendTextDM(user.access_token, { id: conv.recipient_id }, trackedDiagUrl, undefined, payload.platform)
+      if (!fbRes?.ok && !sendResult.ok) {
+        await updateAgentTrace({
+          supabase,
+          traceId: payload.traceId,
+          status: "failed",
+          appendSteps: [{ id: "delivery", label: "Delivery", status: "failed", detail: "Meta card & text fallback failed", ts: new Date().toISOString() }],
+        })
+        return { status: "send_failed", detail: "meta_send_error" }
+      }
+      cardResult = null
+      sendResult = fbRes
+    }
   }
 
   const nowIso = new Date().toISOString()
+  const cardNowIso = new Date(Date.now() + 50).toISOString()
+  const messageRows: Array<Record<string, any>> = []
+  if (finalReply && sendResult?.ok) {
+    messageRows.push({
+      id: sendResult.id ? normalizeMessageId(sendResult.id) : `mid_ai_${Date.now()}_${Math.random()}`,
+      conversation_id: conv.id,
+      user_id: user.id,
+      sender_id: String(user.business_account_id || user.id),
+      sender_username: user.username,
+      content: finalReply,
+      platform: conv.platform,
+      sender_type: "bot",
+      is_from_instagram: payload.platform === "ig",
+      created_at: nowIso,
+    })
+  }
+  if (cardResult?.ok && diagCardPayload) {
+    messageRows.push({
+      id: cardResult.id ? normalizeMessageId(cardResult.id) : `mid_ai_card_${Date.now()}_${Math.random()}`,
+      conversation_id: conv.id,
+      user_id: user.id,
+      sender_id: String(user.business_account_id || user.id),
+      sender_username: user.username,
+      content: "[Diagnostic Card]",
+      attachments: [{ type: "template", payload: diagCardPayload }],
+      platform: conv.platform,
+      sender_type: "bot",
+      is_from_instagram: payload.platform === "ig",
+      created_at: cardNowIso,
+    })
+  }
+
+  const latestSnippet = (cardResult?.ok ? "Free Business Diagnostic (Card)" : finalReply || trackedDiagUrl || "").slice(0, 150)
+
   await Promise.all([
-    supabase.from("messages").upsert(
-      {
-        id: sendResult.id ? normalizeMessageId(sendResult.id) : `mid_ai_${Date.now()}_${Math.random()}`,
-        conversation_id: conv.id,
-        user_id: user.id,
-        sender_id: String(user.business_account_id || user.id),
-        sender_username: user.username,
-        content: finalReply,
-        platform: conv.platform,
-        sender_type: "bot",
-        is_from_instagram: payload.platform === "ig",
-        created_at: nowIso,
-      },
-      { onConflict: "id", ignoreDuplicates: true },
-    ),
+    messageRows.length
+      ? supabase.from("messages").upsert(messageRows, { onConflict: "id", ignoreDuplicates: true })
+      : Promise.resolve(),
     supabase
       .from("conversations")
       .update({
-        last_message_snippet: finalReply.slice(0, 150),
-        last_message_at: nowIso,
+        last_message_snippet: latestSnippet,
+        last_message_at: cardResult?.ok ? cardNowIso : nowIso,
         ai_draft_reply: null,
         ai_playbook_status: aiResult.playbook_state === "completed" ? "completed" : "active",
         updated_at: nowIso,
@@ -395,7 +631,29 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     supabase.from("webhook_events").insert({
       event_type: "ai_reply_sent",
       user_id: user.id,
-      data: { conversationId: conv.id, recipient: conv.recipient_username, lang: aiResult.lang, tokensUsed: aiResult.tokensUsed, reason: aiResult.reason, messageId: sendResult.id || null },
+      data: {
+        conversationId: conv.id,
+        recipient: conv.recipient_username,
+        lang: aiResult.lang,
+        tokensUsed: aiResult.tokensUsed,
+        reason: aiResult.reason,
+        messageId: sendResult.id || cardResult?.id || null,
+        sentDiagnosticCard: Boolean(cardResult?.ok),
+      },
+    }),
+    updateAgentTrace({
+      supabase,
+      traceId: payload.traceId,
+      status: "completed",
+      appendSteps: [
+        {
+          id: "delivery",
+          label: cardResult?.ok ? "Delivered Text + Diagnostic Card" : "Delivered DM",
+          status: "done",
+          detail: `${aiResult.tokensUsed} total tokens`,
+          ts: nowIso,
+        },
+      ],
     }),
   ])
 

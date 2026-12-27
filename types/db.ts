@@ -41,6 +41,28 @@ export interface Message {
     created_at: string
 }
 
+export interface AiAgentTraceStep {
+    id: string
+    label: string
+    status: 'running' | 'done' | 'skipped' | 'failed'
+    detail?: string
+    meta?: Record<string, any>
+    ts: string
+}
+
+export interface AiAgentTrace {
+    id: string
+    user_id: number | string
+    conversation_id: string
+    trigger_mid?: string | null
+    status: 'running' | 'completed' | 'escalated' | 'ignored' | 'failed'
+    model?: string | null
+    tokens_used: number
+    steps: AiAgentTraceStep[]
+    created_at: string
+    updated_at: string
+}
+
 export interface IceBreaker {
     id: string
     user_id: string

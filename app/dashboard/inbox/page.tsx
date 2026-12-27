@@ -9,7 +9,7 @@ import { ChatWindow } from "@/components/inbox/ChatWindow"
 import { PageLoader, SectionLoader } from "@/components/ui/unloop-loader"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
-import type { Conversation, Message } from "@/types/db"
+import type { AiAgentTrace, Conversation, Message } from "@/types/db"
 
 const CommentsView = dynamic(
   () => import("@/components/inbox/CommentsView").then((mod) => mod.CommentsView),
@@ -22,6 +22,7 @@ export default function InboxPage() {
   const [selectedConv, setSelectedConv] = useState<Conversation | null>(null)
   const [liveMessage, setLiveMessage] = useState<Message | null>(null)
   const [liveConversation, setLiveConversation] = useState<Conversation | null>(null)
+  const [liveTrace, setLiveTrace] = useState<AiAgentTrace | null>(null)
   const mobileViewport = useVisualViewport(activeTab === "dm" && Boolean(selectedConv))
 
   // Real-time WebSocket subscription scoped strictly to /dashboard/inbox (DM tab)
@@ -59,6 +60,21 @@ export default function InboxPage() {
               setLiveConversation(conv)
               setSelectedConv((prev) => (prev && prev.id === conv.id ? { ...prev, ...conv } : prev))
             }
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "ai_agent_traces",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+            const trace = payload.new as AiAgentTrace
+            if (trace?.id) setLiveTrace(trace)
           }
         },
       )
@@ -136,6 +152,7 @@ export default function InboxPage() {
               platform={selectedConv?.platform}
               userId={userId}
               liveMessage={liveMessage}
+              liveTrace={liveTrace}
               onBack={() => setSelectedConv(null)}
               onConversationPatch={(patch) =>
                 setSelectedConv((prev) => (prev ? { ...prev, ...patch } : prev))

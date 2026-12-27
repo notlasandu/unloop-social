@@ -14,6 +14,10 @@ import {
   Sparkles,
   PanelRight,
   RefreshCw,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
 } from "lucide-react"
 import { toast } from "sonner"
 import { SectionLoader } from "@/components/ui/unloop-loader"
@@ -22,7 +26,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { invalidateCache, readCache, writeCache } from "@/lib/client-cache"
 import { normalizeMessageId } from "@/lib/message-id"
-import type { Conversation, Message } from "@/types/db"
+import type { AiAgentTrace, Conversation, Message } from "@/types/db"
 
 interface ChatWindowProps {
   conversationId: string | null
@@ -32,6 +36,7 @@ interface ChatWindowProps {
   platform?: "instagram" | "facebook"
   userId: string
   liveMessage?: Message | null
+  liveTrace?: AiAgentTrace | null
   onBack?: () => void
   onConversationPatch?: (patch: Partial<Conversation>) => void
 }
@@ -79,6 +84,7 @@ export function ChatWindow({
   platform = "instagram",
   userId,
   liveMessage,
+  liveTrace,
   onBack,
   onConversationPatch,
 }: ChatWindowProps) {
@@ -96,6 +102,8 @@ export function ChatWindow({
   const [summarizing, setSummarizing] = useState(false)
   const [transcribingId, setTranscribingId] = useState<string | null>(null)
   const [showLeadPanel, setShowLeadPanel] = useState(false)
+  const [traces, setTraces] = useState<AiAgentTrace[]>([])
+  const [expandedTraceId, setExpandedTraceId] = useState<string | null>(null)
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -176,7 +184,27 @@ export function ChatWindow({
     }
 
     fetchMessages()
+
+    fetch(`/api/inbox/conversations/${conversationId}/traces`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data?.items)) setTraces(data.items)
+      })
+      .catch(() => setTraces([]))
   }, [conversationId])
+
+  useEffect(() => {
+    if (!liveTrace || !conversationId || liveTrace.conversation_id !== conversationId) return
+    setTraces((prev) => {
+      const idx = prev.findIndex((t) => t.id === liveTrace.id)
+      if (idx !== -1) {
+        const next = [...prev]
+        next[idx] = liveTrace
+        return next
+      }
+      return [liveTrace, ...prev].slice(0, 15)
+    })
+  }, [liveTrace, conversationId])
 
   useEffect(() => {
     if (!liveMessage || !conversationId || liveMessage.conversation_id !== conversationId) return
@@ -577,6 +605,9 @@ export function ChatWindow({
                     .filter((att: any) => att?.type === "audio" && att?.payload?.url)
                     .map((att: any) => String(att.payload.url))
                 : []
+              const templateCard = Array.isArray(msg.attachments)
+                ? msg.attachments.find((att: any) => att?.type === "template" && att?.payload?.title)?.payload
+                : null
               const rawContent = msg.content?.trim() || ""
               const isVoiceNoteTranscript = rawContent.startsWith("🎤 [Voice Note]:")
               const transcriptText = isVoiceNoteTranscript
@@ -608,7 +639,32 @@ export function ChatWindow({
                           )
                     )}
                   >
-                    {audioUrls.length > 0 ? (
+                    {templateCard ? (
+                      <div className="space-y-2 min-w-[210px]">
+                        <div className="font-semibold text-xs leading-snug">{templateCard.title}</div>
+                        {templateCard.subtitle && (
+                          <div className="text-xs opacity-85 leading-snug">{templateCard.subtitle}</div>
+                        )}
+                        {Array.isArray(templateCard.buttons) &&
+                          templateCard.buttons.map((btn: any, bIdx: number) => (
+                            <a
+                              key={bIdx}
+                              href={btn.url || "#"}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={cn(
+                                "mt-1 flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium border transition-colors",
+                                isMe
+                                  ? "border-primary-foreground/25 bg-primary-foreground/15 text-primary-foreground hover:bg-primary-foreground/25"
+                                  : "border-border bg-background text-foreground hover:bg-accent"
+                              )}
+                            >
+                              <span>{btn.title || "Open"}</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          ))}
+                      </div>
+                    ) : audioUrls.length > 0 ? (
                       <div className="space-y-2">
                         {audioUrls.map((url, audioIdx) => (
                           <AudioMessagePlayer key={`${msg.id}_audio_${audioIdx}`} url={url} isMe={isMe} />
@@ -738,6 +794,51 @@ export function ChatWindow({
           </div>
         </div>
       )}
+
+      {/* Live Coding-Agent-Style AI Activity Banner */}
+      {(() => {
+        const activeTrace = traces[0]
+        const isRecentRunning =
+          activeTrace?.status === "running" &&
+          Date.now() - new Date(activeTrace.updated_at || activeTrace.created_at).getTime() < 5 * 60 * 1000
+        if (!isRecentRunning) return null
+        return (
+          <div className="mx-3 md:mx-4 mb-2 rounded-2xl border border-border bg-card/95 p-3 space-y-2 shrink-0">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
+              <span className="flex items-center gap-1.5">
+                <Spinner size="sm" />
+                <span>AI Assistant Working…</span>
+              </span>
+              {activeTrace.model && (
+                <span className="text-[10px] font-normal text-muted-foreground">{activeTrace.model}</span>
+              )}
+            </div>
+            <div className="space-y-1">
+              {(activeTrace.steps || []).map((step) => (
+                <div key={step.id} className="flex items-start gap-2 text-[11px]">
+                  <span className="mt-0.5 shrink-0">
+                    {step.status === "done" ? (
+                      <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                    ) : step.status === "failed" ? (
+                      <AlertTriangle className="w-3 h-3 text-destructive" aria-hidden="true" />
+                    ) : step.status === "skipped" ? (
+                      <span className="text-muted-foreground">–</span>
+                    ) : (
+                      <Spinner className="w-3 h-3" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium text-foreground">{step.label}</span>
+                    {step.detail && (
+                      <span className="text-muted-foreground ml-1.5">{step.detail}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Shadow Mode AI Draft Review Bar */}
       {conversation?.ai_draft_reply && (
@@ -966,6 +1067,108 @@ export function ChatWindow({
                 <p className="text-[11px] text-muted-foreground">
                   Not submitted yet. Syncs automatically when they use a tracked link.
                 </p>
+              )}
+            </div>
+
+            {/* Saved AI Thinking Traces */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">AI Thinking Traces</span>
+                <span className="text-[10px] text-muted-foreground">{traces.length} recent</span>
+              </div>
+              {traces.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  No traces recorded yet for this conversation.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {traces.map((trace) => {
+                    const isExpanded = expandedTraceId === trace.id
+                    return (
+                      <div key={trace.id} className="rounded-xl border border-border bg-background overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTraceId(isExpanded ? null : trace.id)}
+                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-muted/50 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  "inline-block w-1.5 h-1.5 rounded-full shrink-0",
+                                  trace.status === "completed"
+                                    ? "bg-emerald-500"
+                                    : trace.status === "running"
+                                      ? "bg-amber-400 animate-pulse"
+                                      : trace.status === "escalated"
+                                        ? "bg-orange-400"
+                                        : "bg-muted-foreground"
+                                )}
+                              />
+                              <span className="font-medium text-foreground capitalize truncate">
+                                {trace.status}
+                              </span>
+                              {trace.tokens_used > 0 && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  · {trace.tokens_used} tok
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground mt-0.5">
+                              {new Date(trace.created_at).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                              {trace.model ? ` · ${trace.model}` : ""}
+                            </div>
+                          </div>
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          )}
+                        </button>
+                        {isExpanded && (
+                          <div className="border-t border-border px-3 py-2 space-y-2 bg-muted/20">
+                            {(trace.steps || []).map((step) => (
+                              <div key={step.id} className="space-y-1 text-[11px]">
+                                <div className="flex items-start gap-1.5">
+                                  <span className="mt-0.5 shrink-0">
+                                    {step.status === "done" ? (
+                                      <Check className="w-3 h-3 text-emerald-500" />
+                                    ) : step.status === "failed" ? (
+                                      <AlertTriangle className="w-3 h-3 text-destructive" />
+                                    ) : step.status === "skipped" ? (
+                                      <span className="text-muted-foreground">–</span>
+                                    ) : (
+                                      <Spinner className="w-3 h-3" />
+                                    )}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <span className="font-medium text-foreground">{step.label}</span>
+                                    {step.detail && (
+                                      <p className="text-muted-foreground break-words">{step.detail}</p>
+                                    )}
+                                    {step.meta?.draft1 && step.meta?.draft2 && (
+                                      <div className="mt-1 space-y-1 rounded-lg bg-background p-2 border border-border/60 text-[10px]">
+                                        <p className="text-muted-foreground">
+                                          <strong className="text-foreground">Draft 1:</strong> {step.meta.draft1}
+                                        </p>
+                                        <p className="text-muted-foreground">
+                                          <strong className="text-foreground">Draft 2:</strong> {step.meta.draft2}
+                                        </p>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
               )}
             </div>
           </div>

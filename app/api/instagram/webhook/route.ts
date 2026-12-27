@@ -34,6 +34,7 @@ import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
 import type { AiDmIntent } from "@/lib/qstash"
 import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
 import { transcribeAudioAttachment } from "@/lib/ai-transcribe"
+import { createAgentTrace, type AgentTraceStep } from "@/lib/ai-trace"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -1229,7 +1230,7 @@ export async function POST(request: NextRequest) {
 
                       if (canRunAi) {
                         const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-                        const [{ data: convState }, { data: recentMsgs }, { data: recentDiagLinks }] = await Promise.all([
+                        const [{ data: convState }, { data: recentMsgs }, { data: recentDiagLinks }, { count: contactMsgCount }] = await Promise.all([
                           supabase
                             .from("conversations")
                             .select("ai_paused_until, ai_playbook_status, ai_lead_summary, ai_potential_score, ai_heat_score, ai_non_lead_replies, ai_diagnostic_data")
@@ -1249,6 +1250,11 @@ export async function POST(request: NextRequest) {
                             .ilike("target_url", "%diagnostic%")
                             .gte("created_at", since24h)
                             .limit(1),
+                          supabase
+                            .from("messages")
+                            .select("id", { count: "exact", head: true })
+                            .eq("conversation_id", conv.id)
+                            .eq("sender_type", "contact"),
                         ])
 
                         const isPaused =
@@ -1274,6 +1280,7 @@ export async function POST(request: NextRequest) {
                           let potentialScore: number | null = convState?.ai_potential_score ?? null
                           let heatScore: number | null = convState?.ai_heat_score ?? null
                           let nonLeadReplies = convState?.ai_non_lead_replies ?? 0
+                          const traceSteps: AgentTraceStep[] = []
 
                           const decisionModel = user.ai_decision_model?.trim()
                           const geminiKey = decryptApiKey(user.groq_api_key) || process.env.GEMINI_API_KEY
@@ -1314,6 +1321,25 @@ export async function POST(request: NextRequest) {
                                 : decision.heatScore
                             }
 
+                            traceSteps.push({
+                              id: "decision_2",
+                              label: "Decision 2 Pre-Router",
+                              status: "done",
+                              detail: `route=${route}${potentialScore != null ? ` · Fit ${potentialScore}/5 · Heat ${heatScore}/5` : ""}${isAiIdentityQuestion ? " · AI identity" : ""}`,
+                              meta: {
+                                model: decisionModel,
+                                route,
+                                potentialScore,
+                                heatScore,
+                                needsRuleLookup,
+                                needsContactOrLink,
+                                isAiIdentityQuestion,
+                                diagnosticAlreadySent,
+                                tokensUsed: decision.tokensUsed,
+                              },
+                              ts: new Date().toISOString(),
+                            })
+
                             // Gate comment-keyword DM triggers behind Decision 2 so conversational DMs never fire Reel templates
                             if (needsRuleLookup && route === "business_reply" && triggerValue.split(/\s+/).length <= 4) {
                               match = automations.find(
@@ -1336,6 +1362,7 @@ export async function POST(request: NextRequest) {
 
                           if (!match) {
                             // Apply dynamic tiered routing rules from Dashboard -> Assistant Settings
+                            const hasWarmupTurns = (contactMsgCount ?? 0) >= 2 || needsContactOrLink
                             let escalationReason = "Pre-router: requires owner attention"
                             if (route === "out_of_scope_service") {
                               intent = "out_of_scope_decline"
@@ -1356,6 +1383,7 @@ export async function POST(request: NextRequest) {
                                   nonLeadReplies += 1
                                 }
                               } else if (
+                                hasWarmupTurns &&
                                 potentialScore >= scoringConfig.vipMinPotential &&
                                 heatScore >= scoringConfig.vipMinHeat
                               ) {
@@ -1366,6 +1394,7 @@ export async function POST(request: NextRequest) {
                                   intent = "vip_book_call"
                                 }
                               } else if (
+                                hasWarmupTurns &&
                                 !diagnosticAlreadySent &&
                                 potentialScore >= scoringConfig.selfServeMinPotential &&
                                 potentialScore <= scoringConfig.selfServeMaxPotential &&
@@ -1485,6 +1514,20 @@ export async function POST(request: NextRequest) {
                             }
 
                             const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
+                            traceSteps.push({
+                              id: "delay_queue",
+                              label: "Human Delay Queue",
+                              status: "running",
+                              detail: `Waiting ${delaySeconds}s (${aiMode} · ${intent})`,
+                              ts: new Date().toISOString(),
+                            })
+                            const traceId = await createAgentTrace({
+                              supabase,
+                              userId: user.id,
+                              conversationId: conv.id,
+                              triggerMid,
+                              initialSteps: traceSteps,
+                            })
                             await enqueueDelayedAiDm(
                               {
                                 conversationId: conv.id,
@@ -1497,6 +1540,7 @@ export async function POST(request: NextRequest) {
                                 needsContactOrLink,
                                 diagnosticAlreadySent,
                                 skipVoicePool: isAiIdentityQuestion,
+                                traceId,
                               },
                               { delaySeconds, requestOrigin: request.nextUrl.origin },
                             )

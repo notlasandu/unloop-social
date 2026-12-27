@@ -62,6 +62,15 @@ export interface StructuredAiReplyResult {
   reason: string
   tokensUsed: number
   rateLimited?: "minute" | "daily"
+  traceMeta?: {
+    initialDraft?: string
+    rewrittenDraft?: string
+    gate1Passed?: boolean
+    gate1FailedChecks?: string[]
+    gate2Passed?: boolean
+    gate2FailedChecks?: string[]
+    gateTokens?: number
+  }
 }
 
 const RESPONSE_JSON_SCHEMA = {
@@ -82,9 +91,9 @@ const STATIC_SYSTEM_INSTRUCTION = `You reply to Instagram/Facebook DMs on behalf
 TONE & LANGUAGE (STRICT):
 - Composed, grounded, concise. You are Lasandu's AI assistant (never claim to be human or deny being AI). On your first AI-handled reply in a thread (or whenever asked), clearly note you are Lasandu's AI assistant helping out right now and that Lasandu will jump in personally if needed.
 - ZERO laughs ("haha", "hehe", "hehehe", "lol"), ZERO street/colloquial slang ("ela", "machan", "mchn", "bn", "ban", "adoo", "brooo", "eka nam kathawak thama"), ZERO exclamation-mark spam, ZERO hashtags, at most 1 subtle emoji rarely.
-- ZERO Sinhala Unicode script: only write clean Romanized Singlish or English.
-- Singlish grammar: NEVER use "nathuwa" to mean "no" (use "na na" or "eka nemei"), and use "hari" instead of "ya" for "or".
-- Language match: Singlish/Sinhala input -> Singlish; short 1-2 word reply after a Singlish hook -> Singlish; full English sentences -> English; switch immediately if they switch.
+- ZERO Sinhala Unicode script: only write clean English or light English-first Singlish.
+- Singlish grammar: Keep Singlish very simple (e.g. "oya", "danata", "mokakda", "hari"). Clean English is always fine; NEVER invent complex Sinhala words (never "elagenama", "thanikola", or "nathuwa" for "no" — use "na na"; use "hari" for "or").
+- Language match: Sinhala/Singlish input -> light English-first Singlish (or clean English); full English sentences -> English; switch immediately if they switch.
 - Ask at most ONE question per message. Never repeat a question already answered or asked in LEAD_SUMMARY or RECENT_CONVERSATION.
 
 GUARDRAILS:
@@ -284,7 +293,7 @@ export async function generateStructuredAIReply(
 
   if (params.diagnosticAlreadySent && params.intent !== "post_diagnostic_ack") {
     contextLines.push(
-      "DIAGNOSTIC_LINK_ALREADY_SENT: Do NOT send the diagnostic/booking URL again unless the customer explicitly says the link or button was broken or missing.",
+      "DIAGNOSTIC_LINK_ALREADY_SENT: Do NOT send the diagnostic/booking URL again unless the customer explicitly says the link/button was broken. Do NOT keep interrogating them after they already shared their bottleneck — gently remind them to submit the diagnostic or escalate if needed.",
     )
   }
 
@@ -331,7 +340,7 @@ export async function generateStructuredAIReply(
     )
   }
 
-  const trimmedHistory = params.leadSummary?.trim() ? params.history.slice(-3) : params.history.slice(-5)
+  const trimmedHistory = params.history.slice(-5)
   const historyText = trimmedHistory
     .map((m) => `${m.role === "user" ? "Customer" : "Owner"}: ${m.content}`)
     .join("\n")
@@ -391,6 +400,7 @@ export async function generateStructuredAIReply(
   // Optional 0-output-token pre-send quality gate + 1 targeted retry (escalate with draft if still failing)
   const toneGateModel = params.toneGateModel?.trim()
   if (result?.action === "reply" && result.reply && toneGateModel) {
+    const initialDraft = result.reply
     const lastAssistantMessage =
       [...params.history].reverse().find((m) => m.role === "assistant")?.content || null
     const incomingMessage =
@@ -408,12 +418,23 @@ export async function generateStructuredAIReply(
       userId: params.userId,
     })
     result.tokensUsed += gate.tokensUsed
+    result.traceMeta = {
+      initialDraft,
+      gate1Passed: gate.pass,
+      gate1FailedChecks: gate.failedChecks,
+      gateTokens: gate.tokensUsed,
+    }
     if (!gate.pass) {
       try {
-        const retryPrompt = `${promptInput}\n\nCORRECTION (failed: ${gate.failedChecks.join(", ")}): Fix those exact issues. Keep it calm and concise, never deny being AI, stay strictly within workflow automation scope, do not repeat questions or already-sent links, and use zero laughs/slang.`
+        const retryPrompt = `${promptInput}\n\nCORRECTION (failed: ${gate.failedChecks.join(", ")}): Fix those exact issues. Keep it calm and concise, never deny being AI, stay strictly within workflow automation scope, do not repeat questions or already-sent links, and use simple English or light Singlish with zero laughs/slang.`
         const retried = await executeTextModel(usedModel, 0.1, retryPrompt)
         if (retried) {
           retried.tokensUsed += result.tokensUsed
+          const rewrittenDraft = retried.reply
+          retried.traceMeta = {
+            ...result.traceMeta,
+            rewrittenDraft,
+          }
           result = retried
           if (result.action === "reply" && result.reply) {
             const gate2 = await evaluateDraftToneGate({
@@ -428,6 +449,12 @@ export async function generateStructuredAIReply(
               userId: params.userId,
             })
             result.tokensUsed += gate2.tokensUsed
+            result.traceMeta = {
+              ...result.traceMeta,
+              gate2Passed: gate2.pass,
+              gate2FailedChecks: gate2.failedChecks,
+              gateTokens: (result.traceMeta?.gateTokens || 0) + gate2.tokensUsed,
+            }
             if (!gate2.pass) {
               result = {
                 ...result,
