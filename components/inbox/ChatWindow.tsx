@@ -44,6 +44,33 @@ const ATTACHMENT_LABELS: Record<string, string> = {
   "[Reel]": "Reel",
 }
 
+function AudioMessagePlayer({ url, isMe }: { url: string; isMe: boolean }) {
+  const [failed, setFailed] = useState(false)
+
+  if (failed) {
+    return (
+      <div
+        className={cn(
+          "text-xs italic opacity-80 py-1",
+          isMe ? "text-primary-foreground/80" : "text-muted-foreground"
+        )}
+      >
+        Voice message unavailable (Meta link expired)
+      </div>
+    )
+  }
+
+  return (
+    <audio
+      controls
+      preload="metadata"
+      src={url}
+      onError={() => setFailed(true)}
+      className="h-9 w-60 max-w-full"
+    />
+  )
+}
+
 export function ChatWindow({
   conversationId,
   conversation,
@@ -67,6 +94,7 @@ export function ChatWindow({
   const [aiUpdating, setAiUpdating] = useState(false)
   const [suggestingReply, setSuggestingReply] = useState(false)
   const [summarizing, setSummarizing] = useState(false)
+  const [transcribingId, setTranscribingId] = useState<string | null>(null)
   const [showLeadPanel, setShowLeadPanel] = useState(false)
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
@@ -369,6 +397,30 @@ export function ChatWindow({
     }
   }
 
+  const handleTranscribeMessage = async (messageId: string) => {
+    if (transcribingId) return
+    setTranscribingId(messageId)
+    try {
+      const res = await fetch(`/api/inbox/messages/${encodeURIComponent(messageId)}/transcribe`, {
+        method: "POST",
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.content) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, content: data.content } : m)),
+        )
+        if (conversationId) invalidateCache(`inbox_messages_${conversationId}`)
+        toast.success("Voice note transcribed")
+      } else {
+        toast.error(data.error || "Could not transcribe audio")
+      }
+    } catch {
+      toast.error("Transcription failed")
+    } finally {
+      setTranscribingId(null)
+    }
+  }
+
   const isMessageFromMe = (msg: Message) =>
     msg.sender_type
       ? msg.sender_type !== "contact"
@@ -520,6 +572,16 @@ export function ChatWindow({
               const sameAsPrev = prevIsMe === isMe
               const sameAsNext = nextIsMe === isMe
               const attachmentLabel = ATTACHMENT_LABELS[msg.content?.trim() || ""]
+              const audioUrls = Array.isArray(msg.attachments)
+                ? msg.attachments
+                    .filter((att: any) => att?.type === "audio" && att?.payload?.url)
+                    .map((att: any) => String(att.payload.url))
+                : []
+              const rawContent = msg.content?.trim() || ""
+              const isVoiceNoteTranscript = rawContent.startsWith("🎤 [Voice Note]:")
+              const transcriptText = isVoiceNoteTranscript
+                ? rawContent.replace(/^🎤 \[Voice Note\]:\s*/, "").trim()
+                : null
 
               return (
                 <div
@@ -546,7 +608,59 @@ export function ChatWindow({
                           )
                     )}
                   >
-                    {attachmentLabel ? (
+                    {audioUrls.length > 0 ? (
+                      <div className="space-y-2">
+                        {audioUrls.map((url, audioIdx) => (
+                          <AudioMessagePlayer key={`${msg.id}_audio_${audioIdx}`} url={url} isMe={isMe} />
+                        ))}
+                        {transcriptText ? (
+                          <div
+                            className={cn(
+                              "text-xs leading-relaxed border-t pt-1.5 whitespace-pre-wrap",
+                              isMe
+                                ? "border-primary-foreground/20 text-primary-foreground/90"
+                                : "border-border/60 text-muted-foreground"
+                            )}
+                          >
+                            <span className="font-medium">Transcript:</span> {transcriptText}
+                          </div>
+                        ) : (
+                          <>
+                            {rawContent && rawContent !== "[Audio]" && (
+                              <div className="whitespace-pre-wrap">{msg.content}</div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={transcribingId === msg.id}
+                              onClick={() => void handleTranscribeMessage(msg.id)}
+                              className={cn(
+                                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors border disabled:opacity-60",
+                                isMe
+                                  ? "border-primary-foreground/25 bg-primary-foreground/10 text-primary-foreground hover:bg-primary-foreground/20"
+                                  : "border-border bg-background/80 text-foreground hover:bg-background"
+                              )}
+                            >
+                              {transcribingId === msg.id ? (
+                                <>
+                                  <Spinner className="w-3 h-3" />
+                                  <span>Transcribing...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                                  <span>Transcribe</span>
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : transcriptText ? (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium opacity-75">🎤 Voice Note</div>
+                        <div className="whitespace-pre-wrap">{transcriptText}</div>
+                      </div>
+                    ) : attachmentLabel ? (
                       <div className="inline-flex items-center gap-1.5 text-xs font-medium opacity-90">
                         <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>{attachmentLabel}</span>
