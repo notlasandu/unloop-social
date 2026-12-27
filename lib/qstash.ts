@@ -6,6 +6,8 @@ export type AiDmIntent =
   | "peer_close"
   | "self_serve_diagnostic"
   | "vip_book_call"
+  | "post_diagnostic_ack"
+  | "out_of_scope_decline"
 
 export interface DelayedAiDmPayload {
   conversationId: string
@@ -16,6 +18,8 @@ export interface DelayedAiDmPayload {
   intent?: AiDmIntent
   needsRuleLookup?: boolean
   needsContactOrLink?: boolean
+  diagnosticAlreadySent?: boolean
+  skipVoicePool?: boolean
 }
 
 export function computeHumanDelaySeconds(minSec = 15, maxSec = 25): number {

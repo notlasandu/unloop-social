@@ -178,15 +178,16 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
 
   const mergedTurns = mergeBurstTurns(chronological)
   const decryptedKey = decryptApiKey(user.groq_api_key)
-  const voiceExamples = user.ai_embedding_model?.trim()
-    ? await retrieveVoiceExamples(supabase, {
-        userId: user.id,
-        apiKey: decryptedKey,
-        embeddingModel: user.ai_embedding_model,
-        queryText: latest.content,
-        limit: 3,
-      })
-    : []
+  const voiceExamples =
+    user.ai_embedding_model?.trim() && !payload.skipVoicePool
+      ? await retrieveVoiceExamples(supabase, {
+          userId: user.id,
+          apiKey: decryptedKey,
+          embeddingModel: user.ai_embedding_model,
+          queryText: latest.content,
+          limit: 3,
+        })
+      : []
 
   const aiResult = await generateStructuredAIReply({
     apiKey: decryptedKey,
@@ -205,6 +206,8 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     intent: payload.intent,
     needsRuleLookup: payload.needsRuleLookup,
     needsContactOrLink: payload.needsContactOrLink,
+    diagnosticAlreadySent: payload.diagnosticAlreadySent,
+    skipVoicePool: payload.skipVoicePool,
     voiceExamples,
     history: mergedTurns,
     talkativenessLevel: quota.effectiveLevel as 1 | 2 | 3,
@@ -262,6 +265,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         .update({
           ai_playbook_status: "escalated",
           ai_escalation_reason: aiResult.reason || "Needs your attention",
+          ...(aiResult.reply ? { ai_draft_reply: aiResult.reply } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq("id", conv.id),

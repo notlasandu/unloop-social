@@ -126,6 +126,11 @@ export async function POST(request: NextRequest) {
         .maybeSingle()
       const expected = userRow?.ai_intake_webhook_secret?.trim() || envSecret
       if (!expected || (!safeEqual(secret, expected) && !(envSecret && safeEqual(secret, envSecret)))) {
+        await supabase.from("webhook_events").insert({
+          event_type: "diagnostic_lead_auth_error",
+          user_id: userId,
+          data: { source: payload.source, ref: payload.ref || null, igUsername: payload.igUsername || null, reason: "secret_mismatch_for_user" },
+        })
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
       }
     } else {
@@ -137,6 +142,11 @@ export async function POST(request: NextRequest) {
           .limit(20)
         const matchedOwner = (secretOwner || []).find((u: any) => safeEqual(secret, String(u.ai_intake_webhook_secret || "").trim()))
         if (!matchedOwner) {
+          await supabase.from("webhook_events").insert({
+            event_type: "diagnostic_lead_auth_error",
+            user_id: null,
+            data: { source: payload.source, ref: payload.ref || null, igUsername: payload.igUsername || null, reason: "secret_mismatch_no_owner" },
+          })
           return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
         }
         userId = Number(matchedOwner.id)

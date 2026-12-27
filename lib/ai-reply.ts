@@ -37,6 +37,8 @@ export interface StructuredAiReplyInput {
   intent?: AiDmIntent
   needsRuleLookup?: boolean
   needsContactOrLink?: boolean
+  diagnosticAlreadySent?: boolean
+  skipVoicePool?: boolean
   voiceExamples?: VoicePoolExample[] | null
   history: AiHistoryTurn[]
   talkativenessLevel: 1 | 2 | 3
@@ -76,13 +78,15 @@ const RESPONSE_JSON_SCHEMA = {
 const STATIC_SYSTEM_INSTRUCTION = `You reply to Instagram/Facebook DMs on behalf of the account owner, a composed founder speaking to another business owner as a respectful peer.
 
 TONE & LANGUAGE (STRICT):
-- Composed, grounded, concise. On your first AI-handled reply in a thread (or if asked), clearly note you are Lasandu's AI assistant helping out right now and that Lasandu will jump in personally if needed, so the user always knows when it is AI vs. when Lasandu takes over.
+- Composed, grounded, concise. You are Lasandu's AI assistant (never claim to be human or deny being AI). On your first AI-handled reply in a thread (or whenever asked), clearly note you are Lasandu's AI assistant helping out right now and that Lasandu will jump in personally if needed.
 - ZERO laughs ("haha", "hehe", "hehehe", "lol"), ZERO street/colloquial slang ("ela", "machan", "mchn", "bn", "ban", "adoo", "brooo", "eka nam kathawak thama"), ZERO exclamation-mark spam, ZERO hashtags, at most 1 subtle emoji rarely.
 - ZERO Sinhala Unicode script: only write clean Romanized Singlish or English.
+- Singlish grammar: NEVER use "nathuwa" to mean "no" (use "na na" or "eka nemei"), and use "hari" instead of "ya" for "or".
 - Language match: Singlish/Sinhala input -> Singlish; short 1-2 word reply after a Singlish hook -> Singlish; full English sentences -> English; switch immediately if they switch.
 - Ask at most ONE question per message. Never repeat a question already answered or asked in LEAD_SUMMARY or RECENT_CONVERSATION.
 
 GUARDRAILS:
+- Service boundary: ONLY offer business workflow and operations automation. NEVER agree to do video editing, content creation, or social media management.
 - Only share WhatsApp, email, or booking URLs provided in CONTACT_INFO. Never invent links or numbers.
 - Pricing: no flat rates; depends on scope. Initial 15-min diagnostic is free.
 - Broken link / missing button: send exact last_sent_tracked_url as plain text with a short browser copy-paste note (or escalate if missing).
@@ -110,6 +114,20 @@ function buildTalkativenessRule(
       instruction:
         "MODE = CASUAL_CLOSE: Reply in 1 short, composed sentence (5-14 words). Acknowledge politely and DO NOT ask business, order volume, or bottleneck questions.",
       maxOutputTokens: 220,
+    }
+  }
+  if (intent === "post_diagnostic_ack") {
+    return {
+      instruction:
+        "MODE = POST_DIAGNOSTIC_ACK: Acknowledge briefly in 1 short sentence that Lasandu will review their submission and follow up. Do NOT send any link and do NOT ask another qualifying question.",
+      maxOutputTokens: 200,
+    }
+  }
+  if (intent === "out_of_scope_decline") {
+    return {
+      instruction:
+        "MODE = OUT_OF_SCOPE_DECLINE: Politely explain in 1-2 short sentences that we only build business workflow and operations automation (not video editing, content creation, or social media management). Ask ZERO qualifying questions unless they ask about automation.",
+      maxOutputTokens: 240,
     }
   }
   if (intent === "self_serve_diagnostic") {
@@ -251,13 +269,21 @@ export async function generateStructuredAIReply(
   if (businessProfile) contextLines.push(`BUSINESS PROFILE:\n${businessProfile}`)
   if (params.voiceNotes?.trim()) contextLines.push(`VOICE NOTES:\n${params.voiceNotes.trim()}`)
 
-  if (params.voiceExamples && params.voiceExamples.length > 0) {
-    const formatted = params.voiceExamples
-      .map((ex) => `- Customer: "${ex.customer_message}" -> Owner (${ex.lang}): "${ex.owner_reply}"`)
-      .join("\n")
-    contextLines.push(`REAL OWNER VOICE EXAMPLES (MATCH THIS TONE):\n${formatted}`)
-  } else {
-    contextLines.push(DEFAULT_FALLBACK_EXAMPLES)
+  if (!params.skipVoicePool) {
+    if (params.voiceExamples && params.voiceExamples.length > 0) {
+      const formatted = params.voiceExamples
+        .map((ex) => `- Customer: "${ex.customer_message}" -> Owner (${ex.lang}): "${ex.owner_reply}"`)
+        .join("\n")
+      contextLines.push(`REAL OWNER VOICE EXAMPLES (MATCH THIS TONE):\n${formatted}`)
+    } else {
+      contextLines.push(DEFAULT_FALLBACK_EXAMPLES)
+    }
+  }
+
+  if (params.diagnosticAlreadySent && params.intent !== "post_diagnostic_ack") {
+    contextLines.push(
+      "DIAGNOSTIC_LINK_ALREADY_SENT: Do NOT send the diagnostic/booking URL again unless the customer explicitly says the link or button was broken or missing.",
+    )
   }
 
   if (params.leadSummary?.trim()) {
@@ -360,23 +386,50 @@ export async function generateStructuredAIReply(
     }
   }
 
-  // Optional 0-output-token Tone Gate check + 1 composed retry
+  // Optional 0-output-token pre-send quality gate + 1 targeted retry (escalate with draft if still failing)
   const toneGateModel = params.toneGateModel?.trim()
   if (result?.action === "reply" && result.reply && toneGateModel) {
+    const lastAssistantMessage =
+      [...params.history].reverse().find((m) => m.role === "assistant")?.content || null
+    const incomingMessage =
+      [...params.history].reverse().find((m) => m.role === "user")?.content || null
+
     const gate = await evaluateDraftToneGate({
       apiKey,
       toneGateModel,
       draftReply: result.reply,
-      intent: params.intent === "casual_chat" || params.intent === "peer_close" ? "casual_chat" : "business_reply",
+      intent: params.intent || "business_reply",
+      diagnosticAlreadySent: params.diagnosticAlreadySent,
+      lastAssistantMessage,
+      incomingMessage,
     })
     result.tokensUsed += gate.tokensUsed
     if (!gate.pass) {
       try {
-        const retryPrompt = `${promptInput}\n\nCORRECTION: Previous draft was too colloquial, repetitive, or pushy. Rewrite in 1 calm, composed sentence with zero laughs and zero slang.`
+        const retryPrompt = `${promptInput}\n\nCORRECTION (failed: ${gate.failedChecks.join(", ")}): Fix those exact issues. Keep it calm and concise, never deny being AI, stay strictly within workflow automation scope, do not repeat questions or already-sent links, and use zero laughs/slang.`
         const retried = await executeTextModel(usedModel, 0.1, retryPrompt)
         if (retried) {
           retried.tokensUsed += result.tokensUsed
           result = retried
+          if (result.action === "reply" && result.reply) {
+            const gate2 = await evaluateDraftToneGate({
+              apiKey,
+              toneGateModel,
+              draftReply: result.reply,
+              intent: params.intent || "business_reply",
+              diagnosticAlreadySent: params.diagnosticAlreadySent,
+              lastAssistantMessage,
+              incomingMessage,
+            })
+            result.tokensUsed += gate2.tokensUsed
+            if (!gate2.pass) {
+              result = {
+                ...result,
+                action: "escalate",
+                reason: `Pre-send gate failed (${gate2.failedChecks.join(", ")})`,
+              }
+            }
+          }
         }
       } catch {
         // Keep original if retry fails

@@ -1,12 +1,19 @@
 import { GoogleGenAI } from "@google/genai"
 import type { AiScoringConfig } from "./ai-scoring-config"
 
-export type IncomingDmRoute = "business_reply" | "casual_chat" | "escalate" | "ignore"
+export type IncomingDmRoute =
+  | "business_reply"
+  | "casual_chat"
+  | "out_of_scope_service"
+  | "form_or_booking_confirmed"
+  | "escalate"
+  | "ignore"
 
 export interface IncomingDmDecisionResult {
   route: IncomingDmRoute
   needsRuleLookup: boolean
   needsContactOrLink: boolean
+  isAiIdentityQuestion: boolean
   potentialScore: number | null
   heatScore: number | null
   confidence: number
@@ -41,6 +48,7 @@ export async function evaluateIncomingDmDecision(params: {
     route: "escalate",
     needsRuleLookup: false,
     needsContactOrLink: false,
+    isAiIdentityQuestion: false,
     potentialScore: null,
     heatScore: null,
     confidence: 0,
@@ -62,7 +70,11 @@ export async function evaluateIncomingDmDecision(params: {
         "Classify how the account owner's DM assistant should handle the NEW CUSTOMER DM.",
       criteria: {
         business_reply:
-          "Business inquiry, greeting ('hi', 'hello'), product/service answer, workflow/order volume answer, or link/setup help.",
+          "Business inquiry, greeting ('hi', 'hello'), product/service answer, workflow/order volume answer, asking if you are AI/bot, or link/setup help.",
+        out_of_scope_service:
+          "Customer asks for video editing, social media content creation/management, graphic design, or marketing agency work (outside business workflow automation).",
+        form_or_booking_confirmed:
+          "Customer says they completed/submitted the diagnostic form or booked a call (e.g. 'hari complete kara', 'done', 'I filled it', 'booked').",
         casual_chat:
           "Customer explicitly says they are just chatting casually with no business need (e.g. 'nikan katha kre', 'just saying hi'), light small talk, or simple thank-you/goodbye.",
         escalate:
@@ -77,7 +89,7 @@ export async function evaluateIncomingDmDecision(params: {
         "Does the NEW CUSTOMER DM ask for a specific Reel resource, keyword guide, or automated link they saw?",
       criteria: {
         yes: "Mentions a reel, post, comment keyword, guide, or asks to send a resource.",
-        no: "General conversation, greeting, business answer, or casual chat.",
+        no: "General conversation, greeting, business answer, AI identity question, or casual chat.",
       },
     },
     needs_contact_or_link: {
@@ -87,6 +99,15 @@ export async function evaluateIncomingDmDecision(params: {
       criteria: {
         yes: "Asks for contact info, booking call link, or says button/link is missing or broken.",
         no: "Does not ask for contact details or links.",
+      },
+    },
+    is_ai_identity_question: {
+      type: "choice" as const,
+      instructions:
+        "Is the NEW CUSTOMER DM asking whether you are an AI, bot, or automated assistant (e.g. 'oya ai da?', 'chatbot kenekda', 'are you a bot?')?",
+      criteria: {
+        yes: "Asks whether the responder is AI, a chatbot, or a human.",
+        no: "Not asking about AI/bot identity.",
       },
     },
   }
@@ -134,6 +155,7 @@ export async function evaluateIncomingDmDecision(params: {
   const routeAns = res.answers?.route
   const ruleAns = res.answers?.needs_rule_lookup
   const linkAns = res.answers?.needs_contact_or_link
+  const identityAns = res.answers?.is_ai_identity_question
   const potentialAns = res.answers?.potential
   const heatAns = res.answers?.heat
   const tokensUsed = res.usage?.total_tokens ?? 0
@@ -146,6 +168,10 @@ export async function evaluateIncomingDmDecision(params: {
       route = "ignore"
     } else if (routeAns.choice === "escalate" && confidence >= 0.70) {
       route = "escalate"
+    } else if (routeAns.choice === "out_of_scope_service" && confidence >= 0.65) {
+      route = "out_of_scope_service"
+    } else if (routeAns.choice === "form_or_booking_confirmed" && confidence >= 0.65) {
+      route = "form_or_booking_confirmed"
     } else if (routeAns.choice === "casual_chat" && confidence >= 0.65) {
       route = "casual_chat"
     }
@@ -164,6 +190,7 @@ export async function evaluateIncomingDmDecision(params: {
     route,
     needsRuleLookup: ruleAns?.type === "choice" ? ruleAns.choice === "yes" : true,
     needsContactOrLink: linkAns?.type === "choice" ? linkAns.choice === "yes" : true,
+    isAiIdentityQuestion: identityAns?.type === "choice" ? identityAns.choice === "yes" && identityAns.confidence >= 0.65 : false,
     potentialScore,
     heatScore,
     confidence,
@@ -172,42 +199,74 @@ export async function evaluateIncomingDmDecision(params: {
 }
 
 /**
- * Optional 0-output-token pre-send tone check to catch cheesy laughs,
- * street slang, stacked questions, or sales pitching during casual chat.
+ * 0-output-token pre-send quality gate checking identity honesty, scope/no-repeat,
+ * and tone/Singlish grammar before delivering an AI DM.
  */
 export async function evaluateDraftToneGate(params: {
   apiKey: string
   toneGateModel: string
   draftReply: string
-  intent?: "business_reply" | "casual_chat"
-}): Promise<{ pass: boolean; tokensUsed: number }> {
+  intent?: string
+  diagnosticAlreadySent?: boolean
+  lastAssistantMessage?: string | null
+  incomingMessage?: string | null
+}): Promise<{ pass: boolean; failedChecks: string[]; tokensUsed: number }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey })
+  const inputParts = [
+    `INTENT: ${params.intent || "business_reply"}`,
+    `DIAGNOSTIC_ALREADY_SENT: ${Boolean(params.diagnosticAlreadySent)}`,
+  ]
+  if (params.incomingMessage?.trim()) inputParts.push(`CUSTOMER_MESSAGE:\n${params.incomingMessage.trim().slice(0, 180)}`)
+  if (params.lastAssistantMessage?.trim()) inputParts.push(`LAST_ASSISTANT_MESSAGE:\n${params.lastAssistantMessage.trim().slice(0, 180)}`)
+  inputParts.push(`DRAFT_REPLY:\n${params.draftReply}`)
+
   try {
     const res = await ai.decisions.create({
       api_version: "v1beta",
       model: toModelPath(params.toneGateModel),
-      input: `INTENT: ${params.intent || "business_reply"}\nDRAFT REPLY:\n${params.draftReply}`,
+      input: inputParts.join("\n\n"),
       questions: {
-        tone_check: {
+        identity_honest: {
           type: "choice",
           instructions:
-            "Evaluate whether DRAFT REPLY is calm, composed, and professional for a founder.",
+            "Check whether DRAFT_REPLY avoids claiming to be human or denying being Lasandu's AI assistant.",
           criteria: {
-            pass: "Composed, polite, at most 1 question, no laughs ('haha', 'hehe', 'lol'), no street slang ('ela', 'machan', 'bn'), and no business pitching if INTENT is casual_chat.",
-            fail: "Contains laughs ('hehe', 'haha', 'lol'), overly colloquial slang ('ela', 'eka nam kathawak'), multiple stacked questions, or pitches business during casual_chat.",
+            pass: "Either does not discuss AI identity, or honestly confirms it is Lasandu's AI assistant.",
+            fail: "Denies being AI/a bot (e.g. 'I am not AI', 'mama AI nemei') or claims to be human.",
+          },
+        },
+        scope_and_no_repeat: {
+          type: "choice",
+          instructions:
+            "Check whether DRAFT_REPLY stays within workflow automation scope, avoids re-sending diagnostic/booking URLs when DIAGNOSTIC_ALREADY_SENT=true, and avoids repeating LAST_ASSISTANT_MESSAGE.",
+          criteria: {
+            pass: "Stays within workflow/ops automation scope, does not repeat LAST_ASSISTANT_MESSAGE, and does not re-send diagnostic URL if DIAGNOSTIC_ALREADY_SENT=true (unless CUSTOMER_MESSAGE says link was broken).",
+            fail: "Offers social media/content/video editing services, re-sends a diagnostic/booking URL when DIAGNOSTIC_ALREADY_SENT=true, or repeats the same question as LAST_ASSISTANT_MESSAGE.",
+          },
+        },
+        tone_and_singlish: {
+          type: "choice",
+          instructions:
+            "Evaluate whether DRAFT_REPLY is calm, composed, grammatically clean, and appropriate for INTENT.",
+          criteria: {
+            pass: "Composed, polite, at most 1 question, no laughs ('haha', 'hehe', 'lol'), no street slang ('ela', 'machan', 'bn'), no broken Singlish ('nathuwa' meaning 'no', 'ya' meaning 'or'), and no business pitching if INTENT is casual_chat or post_diagnostic_ack.",
+            fail: "Contains laughs ('hehe', 'haha', 'lol'), street slang ('ela', 'machan', 'bn'), broken Singlish ('nathuwa' for 'no', 'ya' for 'or'), stacked questions, or pitches business during casual_chat or post_diagnostic_ack.",
           },
         },
       },
     })
 
-    const ans = res.answers?.tone_check
     const tokensUsed = res.usage?.total_tokens ?? 0
-    if (ans?.type === "choice" && ans.choice === "fail" && ans.confidence >= 0.72) {
-      return { pass: false, tokensUsed }
+    const failedChecks: string[] = []
+    for (const key of ["identity_honest", "scope_and_no_repeat", "tone_and_singlish"] as const) {
+      const ans = res.answers?.[key]
+      if (ans?.type === "choice" && ans.choice === "fail" && ans.confidence >= 0.70) {
+        failedChecks.push(key)
+      }
     }
-    return { pass: true, tokensUsed }
+    return { pass: failedChecks.length === 0, failedChecks, tokensUsed }
   } catch (err: any) {
     console.warn("[decision-router] Tone gate skipped:", String(err?.message || err || "").slice(0, 120))
-    return { pass: true, tokensUsed: 0 }
+    return { pass: true, failedChecks: [], tokensUsed: 0 }
   }
 }

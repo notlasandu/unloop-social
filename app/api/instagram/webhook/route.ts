@@ -942,6 +942,9 @@ export async function POST(request: NextRequest) {
                   apiKey: geminiKey,
                   transcribeModel: user.ai_transcribe_model,
                   audioUrl: audioAtt.payload.url,
+                  supabase,
+                  userId: user.id,
+                  senderId,
                 })
               : null
             if (transcript) {
@@ -1194,16 +1197,6 @@ export async function POST(request: NextRequest) {
                       match = dmAutomations.find(
                         (a) => a.trigger_type === "keyword" && (a.trigger_value === "ALL" || keywordMatches(a.trigger_value, triggerValue)),
                       )
-                      // Exact DM fallback for comment-triggered Reel keywords (0 AI tokens)
-                      if (!match && triggerValue.split(/\s+/).length <= 3) {
-                        match = automations.find(
-                          (a: any) =>
-                            a.trigger_source === "comment" &&
-                            a.allow_dm_trigger !== false &&
-                            a.trigger_type === "keyword" &&
-                            keywordMatches(a.trigger_value, triggerValue),
-                        )
-                      }
                     }
 
                     if (!match) {
@@ -1224,21 +1217,39 @@ export async function POST(request: NextRequest) {
                         quotaExhaustedUntil: user.ai_quota_exhausted_until,
                       })
 
-                      if (
+                      const canRunAi =
                         aiMode !== "off" &&
                         quota.effectiveLevel > 0 &&
                         triggerType !== "postback" &&
                         triggerType !== "attachment" &&
                         triggerValue &&
                         triggerValue !== "[attachment]" &&
-                        conv?.id &&
-                        conv?._incomingMid
-                      ) {
-                        const { data: convState } = await supabase
-                          .from("conversations")
-                          .select("ai_paused_until, ai_playbook_status, ai_lead_summary, ai_potential_score, ai_heat_score, ai_non_lead_replies, ai_diagnostic_data")
-                          .eq("id", conv.id)
-                          .maybeSingle()
+                        Boolean(conv?.id) &&
+                        Boolean(conv?._incomingMid)
+
+                      if (canRunAi) {
+                        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+                        const [{ data: convState }, { data: recentMsgs }, { data: recentDiagLinks }] = await Promise.all([
+                          supabase
+                            .from("conversations")
+                            .select("ai_paused_until, ai_playbook_status, ai_lead_summary, ai_potential_score, ai_heat_score, ai_non_lead_replies, ai_diagnostic_data")
+                            .eq("id", conv.id)
+                            .maybeSingle(),
+                          supabase
+                            .from("messages")
+                            .select("sender_type, content")
+                            .eq("conversation_id", conv.id)
+                            .order("created_at", { ascending: false })
+                            .limit(3),
+                          supabase
+                            .from("dm_link_executions")
+                            .select("id")
+                            .eq("user_id", user.id)
+                            .eq("recipient_id", senderId)
+                            .ilike("target_url", "%diagnostic%")
+                            .gte("created_at", since24h)
+                            .limit(1),
+                        ])
 
                         const isPaused =
                           convState?.ai_playbook_status === "escalated" ||
@@ -1248,10 +1259,18 @@ export async function POST(request: NextRequest) {
                           const dmPlat: "ig" | "fb" = isFb ? "fb" : "ig"
                           const triggerMid = conv._incomingMid
                           const scoringConfig = normalizeScoringConfig(user.ai_scoring_config)
-                          let route: "business_reply" | "casual_chat" | "escalate" | "ignore" = "business_reply"
+                          const diagnosticAlreadySent = Boolean(recentDiagLinks?.length || convState?.ai_diagnostic_data)
+                          let route:
+                            | "business_reply"
+                            | "casual_chat"
+                            | "out_of_scope_service"
+                            | "form_or_booking_confirmed"
+                            | "escalate"
+                            | "ignore" = "business_reply"
                           let intent: AiDmIntent = "business_reply"
                           let needsRuleLookup = true
                           let needsContactOrLink = true
+                          let isAiIdentityQuestion = false
                           let potentialScore: number | null = convState?.ai_potential_score ?? null
                           let heatScore: number | null = convState?.ai_heat_score ?? null
                           let nonLeadReplies = convState?.ai_non_lead_replies ?? 0
@@ -1262,17 +1281,26 @@ export async function POST(request: NextRequest) {
                             const diagSummary = convState?.ai_diagnostic_data
                               ? `Form submitted (${convState.ai_diagnostic_data.tier || "completed"}, score=${convState.ai_diagnostic_data.score ?? "-"})`
                               : null
+                            const recentHistory = (recentMsgs || [])
+                              .slice()
+                              .reverse()
+                              .map((m: any) => `${m.sender_type === "contact" ? "Customer" : "Owner"}: ${String(m.content || "").slice(0, 80)}`)
+                              .join("\n")
+                              .slice(0, 280)
+
                             const decision = await evaluateIncomingDmDecision({
                               apiKey: geminiKey,
                               decisionModel,
                               incomingMessage: triggerValue,
                               leadSummary: convState?.ai_lead_summary,
+                              recentHistory,
                               diagnosticSummary: diagSummary,
                               scoringConfig,
                             })
                             route = decision.route
                             needsRuleLookup = decision.needsRuleLookup
                             needsContactOrLink = decision.needsContactOrLink
+                            isAiIdentityQuestion = decision.isAiIdentityQuestion
                             if (decision.potentialScore != null) {
                               potentialScore = convState?.ai_diagnostic_data
                                 ? Math.max(potentialScore ?? 0, decision.potentialScore)
@@ -1283,170 +1311,208 @@ export async function POST(request: NextRequest) {
                                 ? Math.max(heatScore ?? 0, decision.heatScore)
                                 : decision.heatScore
                             }
+
+                            // Gate comment-keyword DM triggers behind Decision 2 so conversational DMs never fire Reel templates
+                            if (needsRuleLookup && route === "business_reply" && triggerValue.split(/\s+/).length <= 4) {
+                              match = automations.find(
+                                (a: any) =>
+                                  a.trigger_source === "comment" &&
+                                  a.allow_dm_trigger !== false &&
+                                  a.trigger_type === "keyword" &&
+                                  keywordMatches(a.trigger_value, triggerValue),
+                              )
+                            }
+                          } else if (triggerValue.split(/\s+/).length <= 3) {
+                            match = automations.find(
+                              (a: any) =>
+                                a.trigger_source === "comment" &&
+                                a.allow_dm_trigger !== false &&
+                                a.trigger_type === "keyword" &&
+                                keywordMatches(a.trigger_value, triggerValue),
+                            )
                           }
 
-                          // Apply dynamic tiered routing rules from Dashboard -> Assistant Settings
-                          let escalationReason = "Pre-router: requires owner attention"
-                          if (
-                            scoringConfig.enabled &&
-                            route !== "ignore" &&
-                            route !== "escalate" &&
-                            potentialScore != null &&
-                            heatScore != null
-                          ) {
-                            if (potentialScore <= scoringConfig.nonLeadMaxPotential) {
-                              if (nonLeadReplies >= scoringConfig.maxNonLeadReplies) {
-                                route = "ignore"
-                              } else {
-                                intent = "peer_close"
-                                nonLeadReplies += 1
-                              }
+                          if (!match) {
+                            // Apply dynamic tiered routing rules from Dashboard -> Assistant Settings
+                            let escalationReason = "Pre-router: requires owner attention"
+                            if (route === "out_of_scope_service") {
+                              intent = "out_of_scope_decline"
+                            } else if (route === "form_or_booking_confirmed") {
+                              intent = "post_diagnostic_ack"
                             } else if (
-                              potentialScore >= scoringConfig.vipMinPotential &&
-                              heatScore >= scoringConfig.vipMinHeat
+                              scoringConfig.enabled &&
+                              route !== "ignore" &&
+                              route !== "escalate" &&
+                              potentialScore != null &&
+                              heatScore != null
                             ) {
-                              if (scoringConfig.vipAction === "escalate_with_draft") {
-                                route = "escalate"
-                                escalationReason = `VIP lead (Fit ${potentialScore}/5 · Heat ${heatScore}/5)`
-                              } else {
-                                intent = "vip_book_call"
+                              if (potentialScore <= scoringConfig.nonLeadMaxPotential) {
+                                if (nonLeadReplies >= scoringConfig.maxNonLeadReplies) {
+                                  route = "ignore"
+                                } else {
+                                  intent = "peer_close"
+                                  nonLeadReplies += 1
+                                }
+                              } else if (
+                                potentialScore >= scoringConfig.vipMinPotential &&
+                                heatScore >= scoringConfig.vipMinHeat
+                              ) {
+                                if (scoringConfig.vipAction === "escalate_with_draft") {
+                                  route = "escalate"
+                                  escalationReason = `VIP lead (Fit ${potentialScore}/5 · Heat ${heatScore}/5)`
+                                } else {
+                                  intent = "vip_book_call"
+                                }
+                              } else if (
+                                !diagnosticAlreadySent &&
+                                potentialScore >= scoringConfig.selfServeMinPotential &&
+                                potentialScore <= scoringConfig.selfServeMaxPotential &&
+                                heatScore >= scoringConfig.selfServeMinHeat
+                              ) {
+                                intent = "self_serve_diagnostic"
+                              } else if (route === "casual_chat") {
+                                intent = "casual_chat"
                               }
-                            } else if (
-                              potentialScore >= scoringConfig.selfServeMinPotential &&
-                              potentialScore <= scoringConfig.selfServeMaxPotential &&
-                              heatScore >= scoringConfig.selfServeMinHeat
-                            ) {
-                              intent = "self_serve_diagnostic"
                             } else if (route === "casual_chat") {
                               intent = "casual_chat"
                             }
-                          } else if (route === "casual_chat") {
-                            intent = "casual_chat"
-                          }
 
-                          if (route === "ignore") {
-                            await Promise.all([
-                              supabase
-                                .from("conversations")
-                                .update({
-                                  ai_last_intent: "ignore",
-                                  ai_potential_score: potentialScore,
-                                  ai_heat_score: heatScore,
-                                })
-                                .eq("id", conv.id),
-                              supabase.from("webhook_events").insert({
-                                event_type: "ai_decision_ignored",
-                                user_id: user.id,
-                                data: {
-                                  conversationId: conv.id,
-                                  recipientId: senderId,
-                                  potentialScore,
-                                  heatScore,
-                                  preview: triggerValue.slice(0, 80),
-                                },
-                              }),
-                            ])
-                            console.log(`[webhook] 🙈 Decision pre-router ignored DM from ${senderId} (not marked seen)`)
-                            continue
-                          }
+                            if (route === "ignore") {
+                              await Promise.all([
+                                supabase
+                                  .from("conversations")
+                                  .update({
+                                    ai_last_intent: "ignore",
+                                    ai_potential_score: potentialScore,
+                                    ai_heat_score: heatScore,
+                                  })
+                                  .eq("id", conv.id),
+                                supabase.from("webhook_events").insert({
+                                  event_type: "ai_decision_ignored",
+                                  user_id: user.id,
+                                  data: {
+                                    conversationId: conv.id,
+                                    recipientId: senderId,
+                                    potentialScore,
+                                    heatScore,
+                                    preview: triggerValue.slice(0, 80),
+                                  },
+                                }),
+                              ])
+                              console.log(`[webhook] 🙈 Decision pre-router ignored DM from ${senderId} (not marked seen)`)
+                              continue
+                            }
 
-                          if (route === "escalate") {
-                            await Promise.all([
-                              supabase
-                                .from("conversations")
-                                .update({
-                                  ai_playbook_status: "escalated",
-                                  ai_escalation_reason: escalationReason,
-                                  ai_last_intent: "escalate",
-                                  ai_potential_score: potentialScore,
-                                  ai_heat_score: heatScore,
+                            if (route === "escalate") {
+                              await Promise.all([
+                                supabase
+                                  .from("conversations")
+                                  .update({
+                                    ai_playbook_status: "escalated",
+                                    ai_escalation_reason: escalationReason,
+                                    ai_last_intent: "escalate",
+                                    ai_potential_score: potentialScore,
+                                    ai_heat_score: heatScore,
+                                  })
+                                  .eq("id", conv.id),
+                                supabase.from("webhook_events").insert({
+                                  event_type: "ai_decision_escalated",
+                                  user_id: user.id,
+                                  data: {
+                                    conversationId: conv.id,
+                                    recipientId: senderId,
+                                    potentialScore,
+                                    heatScore,
+                                    reason: escalationReason,
+                                    preview: triggerValue.slice(0, 80),
+                                  },
+                                }),
+                              ])
+                              if (user.ai_escalation_draft_model?.trim()) {
+                                after(async () => {
+                                  await generateEscalationDraft({
+                                    supabase,
+                                    conversationId: conv.id,
+                                    userId: user.id,
+                                    apiKey: geminiKey,
+                                    draftModel: user.ai_escalation_draft_model,
+                                    embeddingModel: user.ai_embedding_model,
+                                    ownerName: user.username,
+                                    leadSummary: convState?.ai_lead_summary,
+                                    incomingMessage: savedContentOverride || triggerValue,
+                                  })
                                 })
-                                .eq("id", conv.id),
-                              supabase.from("webhook_events").insert({
-                                event_type: "ai_decision_escalated",
-                                user_id: user.id,
-                                data: {
-                                  conversationId: conv.id,
-                                  recipientId: senderId,
-                                  potentialScore,
-                                  heatScore,
-                                  reason: escalationReason,
-                                  preview: triggerValue.slice(0, 80),
-                                },
-                              }),
-                            ])
-                            if (user.ai_escalation_draft_model?.trim()) {
+                              }
+                              console.log(`[webhook] 🚨 Decision pre-router escalated DM from ${senderId} (not marked seen)`)
+                              continue
+                            }
+
+                            await supabase
+                              .from("conversations")
+                              .update({
+                                ai_last_trigger_mid: triggerMid,
+                                ai_last_intent: intent,
+                                ai_potential_score: potentialScore,
+                                ai_heat_score: heatScore,
+                                ai_non_lead_replies: nonLeadReplies,
+                              })
+                              .eq("id", conv.id)
+
+                            // Mark seen immediately only when the assistant intends to reply
+                            if (aiMode === "live") {
+                              void sendSenderAction(user.access_token, senderId, "mark_seen", dmPlat)
+
+                              // Start typing indicator after a natural 3-7s reading pause
+                              const typingLeadMs = 3000 + Math.floor(Math.random() * 4000)
                               after(async () => {
-                                await generateEscalationDraft({
-                                  supabase,
-                                  conversationId: conv.id,
-                                  userId: user.id,
-                                  apiKey: geminiKey,
-                                  draftModel: user.ai_escalation_draft_model,
-                                  embeddingModel: user.ai_embedding_model,
-                                  ownerName: user.username,
-                                  leadSummary: convState?.ai_lead_summary,
-                                  incomingMessage: savedContentOverride || triggerValue,
-                                })
+                                await sleep(typingLeadMs)
+                                const { data: latestConv } = await supabase
+                                  .from("conversations")
+                                  .select("ai_last_trigger_mid, ai_paused_until, ai_playbook_status")
+                                  .eq("id", conv.id)
+                                  .maybeSingle()
+                                const stillCurrent = latestConv?.ai_last_trigger_mid === triggerMid
+                                const pausedNow =
+                                  latestConv?.ai_playbook_status === "escalated" ||
+                                  (latestConv?.ai_paused_until &&
+                                    new Date(latestConv.ai_paused_until).getTime() > Date.now())
+                                if (stillCurrent && !pausedNow) {
+                                  await sendSenderAction(user.access_token, senderId, "typing_on", dmPlat)
+                                }
                               })
                             }
-                            console.log(`[webhook] 🚨 Decision pre-router escalated DM from ${senderId} (not marked seen)`)
+
+                            const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
+                            await enqueueDelayedAiDm(
+                              {
+                                conversationId: conv.id,
+                                userId: user.id,
+                                triggerMid,
+                                platform: dmPlat,
+                                recipientId: senderId,
+                                intent,
+                                needsRuleLookup,
+                                needsContactOrLink,
+                                diagnosticAlreadySent,
+                                skipVoicePool: isAiIdentityQuestion,
+                              },
+                              { delaySeconds, requestOrigin: request.nextUrl.origin },
+                            )
+                            console.log(`[webhook] ⏳ Queued AI DM (${aiMode}, ${intent}, fit=${potentialScore}, heat=${heatScore}, ${delaySeconds}s) for ${senderId}`)
                             continue
                           }
-
-                          await supabase
-                            .from("conversations")
-                            .update({
-                              ai_last_trigger_mid: triggerMid,
-                              ai_last_intent: intent,
-                              ai_potential_score: potentialScore,
-                              ai_heat_score: heatScore,
-                              ai_non_lead_replies: nonLeadReplies,
-                            })
-                            .eq("id", conv.id)
-
-                          // Mark seen immediately only when the assistant intends to reply
-                          if (aiMode === "live") {
-                            void sendSenderAction(user.access_token, senderId, "mark_seen", dmPlat)
-
-                            // Start typing indicator after a natural 3-7s reading pause
-                            const typingLeadMs = 3000 + Math.floor(Math.random() * 4000)
-                            after(async () => {
-                              await sleep(typingLeadMs)
-                              const { data: latestConv } = await supabase
-                                .from("conversations")
-                                .select("ai_last_trigger_mid, ai_paused_until, ai_playbook_status")
-                                .eq("id", conv.id)
-                                .maybeSingle()
-                              const stillCurrent = latestConv?.ai_last_trigger_mid === triggerMid
-                              const pausedNow =
-                                latestConv?.ai_playbook_status === "escalated" ||
-                                (latestConv?.ai_paused_until &&
-                                  new Date(latestConv.ai_paused_until).getTime() > Date.now())
-                              if (stillCurrent && !pausedNow) {
-                                await sendSenderAction(user.access_token, senderId, "typing_on", dmPlat)
-                              }
-                            })
-                          }
-
-                          const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
-                          await enqueueDelayedAiDm(
-                            {
-                              conversationId: conv.id,
-                              userId: user.id,
-                              triggerMid,
-                              platform: dmPlat,
-                              recipientId: senderId,
-                              intent,
-                              needsRuleLookup,
-                              needsContactOrLink,
-                            },
-                            { delaySeconds, requestOrigin: request.nextUrl.origin },
-                          )
-                          console.log(`[webhook] ⏳ Queued AI DM (${aiMode}, ${intent}, fit=${potentialScore}, heat=${heatScore}, ${delaySeconds}s) for ${senderId}`)
+                        } else {
+                          continue
                         }
+                      } else if (triggerType === "keyword" && triggerValue.split(/\s+/).length <= 3) {
+                        match = automations.find(
+                          (a: any) =>
+                            a.trigger_source === "comment" &&
+                            a.allow_dm_trigger !== false &&
+                            a.trigger_type === "keyword" &&
+                            keywordMatches(a.trigger_value, triggerValue),
+                        )
                       }
-                      continue
                     }
 
                     if (!match) continue
