@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 import { decryptApiKey } from "@/lib/secret-crypto"
-import { transcribeAudioAttachment } from "@/lib/ai-transcribe"
+import { transcribeAudioAttachmentDetailed } from "@/lib/ai-transcribe"
 
 export async function POST(
   request: NextRequest,
@@ -52,7 +52,7 @@ export async function POST(
   }
 
   const apiKey = decryptApiKey(user?.groq_api_key) || process.env.GEMINI_API_KEY
-  const transcript = await transcribeAudioAttachment({
+  const result = await transcribeAudioAttachmentDetailed({
     apiKey,
     transcribeModel,
     audioUrl: String(audioAtt.payload.url),
@@ -61,12 +61,14 @@ export async function POST(
     senderId: msg.sender_id,
   })
 
-  if (!transcript) {
+  if (!result.transcript) {
     return NextResponse.json(
-      { error: "Could not transcribe audio (Meta link may have expired or model failed)." },
+      { error: result.error || "Could not transcribe audio.", stage: result.stage || null },
       { status: 422 },
     )
   }
+
+  const transcript = result.transcript
 
   const nextContent = `🎤 [Voice Note]: ${transcript}`
   const { error: updateError } = await supabase
