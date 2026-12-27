@@ -223,6 +223,12 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
       detail: payload.skipVoicePool
         ? "Skipped for AI identity question"
         : `${voiceExamples.length} example${voiceExamples.length === 1 ? "" : "s"} matched`,
+      meta: voiceExamples.length
+        ? {
+            model: user.ai_embedding_model,
+            examples: voiceExamples.map((e) => ({ customer: e.customer_message, owner: e.owner_reply })),
+          }
+        : undefined,
       ts: new Date().toISOString(),
     },
     appendSteps: [
@@ -320,6 +326,7 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         ? "Passed all checks (identity, scope, tone)"
         : `Rewrite triggered (${(tm.gate1FailedChecks || []).join(", ")}) -> ${tm.gate2Passed === false ? "Escalated" : "Passed"}`,
       meta: {
+        model: user.ai_tone_gate_model || null,
         draft1: tm.initialDraft,
         draft2: tm.rewrittenDraft,
         gate1FailedChecks: tm.gate1FailedChecks,
@@ -722,6 +729,10 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
           label: "Lead Summary",
           status: sumRes.summary ? "done" : "failed",
           detail: sumRes.summary ? "Updated CRM summary" : sumRes.error || "Summary update failed",
+          meta: {
+            model: user.ai_summary_model || user.ai_fallback_model || null,
+            summary: sumRes.summary || null,
+          },
           ts: new Date().toISOString(),
         },
       ],

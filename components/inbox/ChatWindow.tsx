@@ -76,6 +76,132 @@ function AudioMessagePlayer({ url, isMe }: { url: string; isMe: boolean }) {
   )
 }
 
+function InlineAgentTrace({ trace }: { trace: AiAgentTrace }) {
+  const isRunning =
+    trace.status === "running" &&
+    Date.now() - new Date(trace.updated_at || trace.created_at).getTime() < 5 * 60 * 1000
+  const [expanded, setExpanded] = useState(isRunning)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    setExpanded(isRunning)
+  }, [isRunning])
+
+  useEffect(() => {
+    if (!isRunning) return
+    const id = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [isRunning])
+
+  const startMs = new Date(trace.created_at).getTime()
+  const endMs = isRunning ? nowMs : new Date(trace.updated_at || trace.created_at).getTime()
+  const elapsedSec = Math.max(1, Math.round((endMs - startMs) / 1000))
+  const steps = trace.steps || []
+  const activeStep = steps.find((s) => s.status === "running") || steps[steps.length - 1]
+
+  const headerText = isRunning
+    ? `${activeStep?.label || "Thinking"} · ${elapsedSec}s`
+    : trace.status === "escalated"
+      ? `Escalated · ${elapsedSec}s · ${steps.length} steps`
+      : trace.status === "ignored"
+        ? `Ignored · ${elapsedSec}s · ${steps.length} steps`
+        : trace.status === "failed"
+          ? `Stopped · ${elapsedSec}s · ${steps.length} steps`
+          : `Thought for ${elapsedSec}s · ${steps.length} steps`
+
+  return (
+    <div className="my-2 px-1">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors py-1"
+      >
+        {isRunning ? (
+          <Spinner className="w-3 h-3 shrink-0" />
+        ) : (
+          <Bot className="w-3 h-3 shrink-0 opacity-70" aria-hidden="true" />
+        )}
+        <span className={cn(isRunning && "animate-pulse font-medium text-foreground/90")}>
+          {headerText}
+        </span>
+        {trace.tokens_used > 0 && !isRunning && (
+          <span className="text-[11px] opacity-70">· {trace.tokens_used} tok</span>
+        )}
+        {expanded ? (
+          <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+        )}
+      </button>
+
+      {expanded && (
+        <div className="mt-1 ml-1.5 pl-3 border-l border-border/70 space-y-2 py-1 text-xs">
+          {steps.map((step) => (
+            <div key={step.id} className="space-y-1">
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 shrink-0">
+                  {step.status === "done" ? (
+                    <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                  ) : step.status === "failed" ? (
+                    <AlertTriangle className="w-3 h-3 text-destructive" aria-hidden="true" />
+                  ) : step.status === "skipped" ? (
+                    <span className="text-muted-foreground text-[11px]">–</span>
+                  ) : (
+                    <Spinner className="w-3 h-3" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1 leading-snug">
+                  <span className="font-medium text-foreground/90">{step.label}</span>
+                  {step.meta?.model && (
+                    <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground font-mono">
+                      {step.meta.model}
+                    </span>
+                  )}
+                  {step.detail && (
+                    <span className="ml-1.5 text-muted-foreground">{step.detail}</span>
+                  )}
+                </div>
+              </div>
+
+              {step.meta?.reason && (
+                <p className="ml-5 text-[11px] text-muted-foreground/90 leading-relaxed">
+                  {step.meta.reason}
+                </p>
+              )}
+
+              {step.meta?.draft && (
+                <div className="ml-5 rounded-lg bg-muted/50 border border-border/60 px-2.5 py-1.5 text-[11px] text-foreground/90 whitespace-pre-wrap">
+                  <span className="text-[10px] uppercase tracking-wider text-muted-foreground block mb-0.5">
+                    Generated Output
+                  </span>
+                  {step.meta.draft}
+                </div>
+              )}
+
+              {step.meta?.draft1 && step.meta?.draft2 && (
+                <div className="ml-5 rounded-lg bg-muted/50 border border-border/60 px-2.5 py-1.5 text-[11px] space-y-1">
+                  <p className="text-muted-foreground">
+                    <strong className="text-foreground">Draft 1:</strong> {step.meta.draft1}
+                  </p>
+                  <p className="text-foreground/90">
+                    <strong className="text-foreground">Draft 2:</strong> {step.meta.draft2}
+                  </p>
+                </div>
+              )}
+
+              {step.meta?.summary && (
+                <div className="ml-5 rounded-lg bg-muted/50 border border-border/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                  <strong className="text-foreground">Summary:</strong> {step.meta.summary}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ChatWindow({
   conversationId,
   conversation,
@@ -593,7 +719,37 @@ export function ChatWindow({
           <SectionLoader className="py-10" />
         ) : (
           <div className="flex flex-col">
-            {messages.map((msg, idx) => {
+            {(() => {
+              // Map each trace right before the bot reply it produced (or at the bottom if still running/no reply)
+              const chronologicalTraces = [...traces].reverse()
+              const traceBeforeMsgIdx = new Map<number, AiAgentTrace[]>()
+              const trailingTraces: AiAgentTrace[] = []
+
+              for (const tr of chronologicalTraces) {
+                const trMs = new Date(tr.created_at).getTime()
+                const isActive =
+                  tr.status === "running" &&
+                  Date.now() - new Date(tr.updated_at || tr.created_at).getTime() < 5 * 60 * 1000
+                if (isActive) {
+                  trailingTraces.push(tr)
+                  continue
+                }
+                const targetIdx = messages.findIndex(
+                  (m) => isMessageFromMe(m) && new Date(m.created_at).getTime() >= trMs - 2000,
+                )
+                if (targetIdx !== -1) {
+                  const arr = traceBeforeMsgIdx.get(targetIdx) || []
+                  arr.push(tr)
+                  traceBeforeMsgIdx.set(targetIdx, arr)
+                } else {
+                  trailingTraces.push(tr)
+                }
+              }
+
+              return (
+                <>
+                  {messages.map((msg, idx) => {
+              const attachedTraces = traceBeforeMsgIdx.get(idx) || []
               const isMe = isMessageFromMe(msg)
               const prevIsMe = idx > 0 ? isMessageFromMe(messages[idx - 1]) : null
               const nextIsMe = idx < messages.length - 1 ? isMessageFromMe(messages[idx + 1]) : null
@@ -615,14 +771,17 @@ export function ChatWindow({
                 : null
 
               return (
-                <div
-                  key={msg.id}
-                  className={cn(
-                    "flex w-full",
-                    isMe ? "justify-end" : "justify-start",
-                    idx === 0 ? "mt-0" : sameAsPrev ? "mt-1" : "mt-4"
-                  )}
-                >
+                <div key={msg.id} className="flex flex-col">
+                  {attachedTraces.map((tr) => (
+                    <InlineAgentTrace key={tr.id} trace={tr} />
+                  ))}
+                  <div
+                    className={cn(
+                      "flex w-full",
+                      isMe ? "justify-end" : "justify-start",
+                      idx === 0 ? "mt-0" : sameAsPrev ? "mt-1" : "mt-4"
+                    )}
+                  >
                   <div
                     className={cn(
                       "max-w-[84%] md:max-w-[68%] min-w-0 px-3.5 py-2.5 text-[15px] md:text-sm leading-relaxed [overflow-wrap:anywhere]",
@@ -753,9 +912,16 @@ export function ChatWindow({
                       </div>
                     )}
                   </div>
+                  </div>
                 </div>
               )
             })}
+                  {trailingTraces.map((tr) => (
+                    <InlineAgentTrace key={tr.id} trace={tr} />
+                  ))}
+                </>
+              )
+            })()}
           </div>
         )}
       </div>
@@ -794,51 +960,6 @@ export function ChatWindow({
           </div>
         </div>
       )}
-
-      {/* Live Coding-Agent-Style AI Activity Banner */}
-      {(() => {
-        const activeTrace = traces[0]
-        const isRecentRunning =
-          activeTrace?.status === "running" &&
-          Date.now() - new Date(activeTrace.updated_at || activeTrace.created_at).getTime() < 5 * 60 * 1000
-        if (!isRecentRunning) return null
-        return (
-          <div className="mx-3 md:mx-4 mb-2 rounded-2xl border border-border bg-card/95 p-3 space-y-2 shrink-0">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
-              <span className="flex items-center gap-1.5">
-                <Spinner size="sm" />
-                <span>AI Assistant Working…</span>
-              </span>
-              {activeTrace.model && (
-                <span className="text-[10px] font-normal text-muted-foreground">{activeTrace.model}</span>
-              )}
-            </div>
-            <div className="space-y-1">
-              {(activeTrace.steps || []).map((step) => (
-                <div key={step.id} className="flex items-start gap-2 text-[11px]">
-                  <span className="mt-0.5 shrink-0">
-                    {step.status === "done" ? (
-                      <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
-                    ) : step.status === "failed" ? (
-                      <AlertTriangle className="w-3 h-3 text-destructive" aria-hidden="true" />
-                    ) : step.status === "skipped" ? (
-                      <span className="text-muted-foreground">–</span>
-                    ) : (
-                      <Spinner className="w-3 h-3" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <span className="font-medium text-foreground">{step.label}</span>
-                    {step.detail && (
-                      <span className="text-muted-foreground ml-1.5">{step.detail}</span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )
-      })()}
 
       {/* Shadow Mode AI Draft Review Bar */}
       {conversation?.ai_draft_reply && (

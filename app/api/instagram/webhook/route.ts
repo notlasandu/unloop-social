@@ -34,7 +34,7 @@ import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
 import type { AiDmIntent } from "@/lib/qstash"
 import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
 import { transcribeAudioAttachment } from "@/lib/ai-transcribe"
-import { createAgentTrace, type AgentTraceStep } from "@/lib/ai-trace"
+import { createAgentTrace, updateAgentTrace, type AgentTraceStep } from "@/lib/ai-trace"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -1497,11 +1497,41 @@ export async function POST(request: NextRequest) {
                               })
                               .eq("id", conv.id)
 
-                            // Mark seen immediately only when the assistant intends to reply
+                            const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
                             if (aiMode === "live") {
                               void sendSenderAction(user.access_token, senderId, "mark_seen", dmPlat)
+                              traceSteps.push({
+                                id: "mark_seen",
+                                label: "Message Seen",
+                                status: "done",
+                                detail: "Sent mark_seen",
+                                ts: new Date().toISOString(),
+                              })
+                              traceSteps.push({
+                                id: "typing_on",
+                                label: "Typing Indicator",
+                                status: "running",
+                                detail: "Waiting 3-7s reading pause…",
+                                ts: new Date().toISOString(),
+                              })
+                            }
+                            traceSteps.push({
+                              id: "delay_queue",
+                              label: "Human Delay Queue",
+                              status: "running",
+                              detail: `Waiting ${delaySeconds}s (${aiMode} · ${intent})`,
+                              ts: new Date().toISOString(),
+                            })
+                            const traceId = await createAgentTrace({
+                              supabase,
+                              userId: user.id,
+                              conversationId: conv.id,
+                              triggerMid,
+                              initialSteps: traceSteps,
+                            })
 
-                              // Start typing indicator after a natural 3-7s reading pause
+                            // Start typing indicator after a natural 3-7s reading pause
+                            if (aiMode === "live") {
                               const typingLeadMs = 3000 + Math.floor(Math.random() * 4000)
                               after(async () => {
                                 await sleep(typingLeadMs)
@@ -1517,25 +1547,32 @@ export async function POST(request: NextRequest) {
                                     new Date(latestConv.ai_paused_until).getTime() > Date.now())
                                 if (stillCurrent && !pausedNow) {
                                   await sendSenderAction(user.access_token, senderId, "typing_on", dmPlat)
+                                  await updateAgentTrace({
+                                    supabase,
+                                    traceId,
+                                    replaceStep: {
+                                      id: "typing_on",
+                                      label: "Typing Indicator",
+                                      status: "done",
+                                      detail: `Triggered typing_on after ${Math.round(typingLeadMs / 1000)}s`,
+                                      ts: new Date().toISOString(),
+                                    },
+                                  })
+                                } else {
+                                  await updateAgentTrace({
+                                    supabase,
+                                    traceId,
+                                    replaceStep: {
+                                      id: "typing_on",
+                                      label: "Typing Indicator",
+                                      status: "skipped",
+                                      detail: pausedNow ? "Paused/escalated" : "Superseded by newer DM",
+                                      ts: new Date().toISOString(),
+                                    },
+                                  })
                                 }
                               })
                             }
-
-                            const delaySeconds = computeHumanDelaySeconds(user.ai_delay_min_sec, user.ai_delay_max_sec)
-                            traceSteps.push({
-                              id: "delay_queue",
-                              label: "Human Delay Queue",
-                              status: "running",
-                              detail: `Waiting ${delaySeconds}s (${aiMode} · ${intent})`,
-                              ts: new Date().toISOString(),
-                            })
-                            const traceId = await createAgentTrace({
-                              supabase,
-                              userId: user.id,
-                              conversationId: conv.id,
-                              triggerMid,
-                              initialSteps: traceSteps,
-                            })
                             await enqueueDelayedAiDm(
                               {
                                 conversationId: conv.id,
