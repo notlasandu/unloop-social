@@ -44,7 +44,11 @@ export async function transcribeAudioAttachmentDetailed(params: {
 
   try {
     const res = await fetch(params.audioUrl, { signal: AbortSignal.timeout(12000) })
-    const rawMime = (res.headers.get("content-type") || "audio/mp4").split(";")[0].trim()
+    const rawMime = (res.headers.get("content-type") || "audio/mp4").split(";")[0].trim().toLowerCase()
+    const audioMime =
+      rawMime === "video/mp4" || rawMime === "application/mp4" || !rawMime.startsWith("audio/")
+        ? "audio/mp4"
+        : rawMime
     if (!res.ok) {
       const msg = `Audio fetch failed (${res.status}, ${rawMime})`
       await logTranscribeError(params, { stage: "fetch", status: res.status, contentType: rawMime })
@@ -67,7 +71,7 @@ export async function transcribeAudioAttachmentDetailed(params: {
         {
           type: "audio",
           data: base64Data,
-          mime_type: rawMime as any,
+          mime_type: audioMime as any,
         },
       ],
       generation_config: {
