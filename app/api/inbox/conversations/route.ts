@@ -1,19 +1,26 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
 
 export async function GET(request: NextRequest) {
     try {
-        const userId = request.nextUrl.searchParams.get("userId")
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+        const requestedUserId = request.nextUrl.searchParams.get("userId")
+        if (requestedUserId && requestedUserId !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
+
         const platform = request.nextUrl.searchParams.get("platform")
         const search = request.nextUrl.searchParams.get("search")
         const cursor = request.nextUrl.searchParams.get("cursor")
         const rawLimit = Number(request.nextUrl.searchParams.get("limit"))
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT
-
-        if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
 
         const supabase = await getSupabaseServerClient()
 

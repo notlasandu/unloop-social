@@ -3,6 +3,7 @@ import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { replyToComment } from "@/lib/instagram-api"
 import { sendAutomationResponse } from "@/lib/automation-sender"
 import { buildCommentReplyRecord, type CommentReplyRecord } from "@/lib/comment-replies"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 const DEFAULT_PUBLIC_REPLIES = ["Check your DMs! 📥", "Sent! 🔥", "Check inbox! ✨", "Sent you a DM!"]
 
@@ -96,6 +97,8 @@ async function handleReconcile(request: NextRequest) {
 
   console.log(`[reconcile] Starting comment reconciliation for @${user.username || user.id} (${mediaIdMap.size} media IDs)`)
 
+  const accessToken = decryptApiKey(user.access_token) || user.access_token
+
   // 4. Inspect each media's recent comments
   for (const [mediaId, rules] of mediaIdMap.entries()) {
     // Only inspect Instagram media IDs (skip FB prefixed compound IDs for IG API)
@@ -103,7 +106,7 @@ async function handleReconcile(request: NextRequest) {
 
     try {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${mediaId}?fields=id,media_type,comments_count,comments.limit(50){id,text,from,timestamp,like_count,hidden,replies.limit(1){id}}&access_token=${user.access_token}`,
+        `https://graph.facebook.com/v21.0/${mediaId}?fields=id,media_type,comments_count,comments.limit(50){id,text,from,timestamp,like_count,hidden,replies.limit(1){id}}&access_token=${encodeURIComponent(accessToken)}`,
         { signal: AbortSignal.timeout(10000) },
       )
       const json = await res.json()

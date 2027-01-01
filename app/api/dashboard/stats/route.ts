@@ -1,12 +1,19 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 const CACHE_HEADERS = { "Cache-Control": "private, max-age=15, stale-while-revalidate=45" }
 
 export async function GET(request: NextRequest) {
     try {
-        const userId = request.nextUrl.searchParams.get("userId")
-        if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+        const requestedUserId = request.nextUrl.searchParams.get("userId")
+        if (requestedUserId && requestedUserId !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
 
         const supabase = getSupabaseAdmin()
 

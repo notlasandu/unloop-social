@@ -1,13 +1,22 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { normalizeMessageId } from "@/lib/message-id"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json()
-        const { userId, recipientId, message, attachment, platform, conversationId } = body
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-        if (!userId || !recipientId || (!message && !attachment)) {
+        const body = await request.json()
+        const { userId: requestedUserId, recipientId, message, attachment, platform, conversationId } = body
+        if (requestedUserId && String(requestedUserId) !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
+
+        if (!recipientId || (!message && !attachment)) {
             return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
         }
 
@@ -50,9 +59,10 @@ export async function POST(request: NextRequest) {
             apiBody.message = { attachment }
         }
 
+        const accessToken = decryptApiKey(user.access_token) || user.access_token
         const endpoint = targetPlatform === 'instagram'
-            ? `https://graph.facebook.com/v21.0/${user.page_id || 'me'}/messages?platform=instagram&access_token=${user.access_token}`
-            : `https://graph.facebook.com/v21.0/me/messages?access_token=${user.access_token}`
+            ? `https://graph.facebook.com/v21.0/${user.page_id || 'me'}/messages?platform=instagram&access_token=${encodeURIComponent(accessToken)}`
+            : `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(accessToken)}`
 
         const res = await fetch(endpoint, {
             method: "POST",

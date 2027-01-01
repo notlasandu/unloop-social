@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { normalizeMessageId } from "@/lib/message-id"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 /**
  * POST /api/instagram/send-message
@@ -15,10 +17,17 @@ import { normalizeMessageId } from "@/lib/message-id"
  */
 export async function POST(request: NextRequest) {
   try {
-    const { user_id, recipient_id, message } = await request.json()
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (!user_id || !recipient_id || !message) {
-      return NextResponse.json({ error: "Missing required fields: user_id, recipient_id, message" }, { status: 400 })
+    const { user_id: requestedUserId, recipient_id, message } = await request.json()
+    if (requestedUserId && String(requestedUserId) !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const user_id = authUserId
+
+    if (!recipient_id || !message) {
+      return NextResponse.json({ error: "Missing required fields: recipient_id, message" }, { status: 400 })
     }
 
     const supabase = await getSupabaseServerClient()
@@ -38,7 +47,8 @@ export async function POST(request: NextRequest) {
     console.log("[v0] Sending DM from", user.username, "to", recipient_id)
 
     // Send message via Instagram API
-    const sendUrl = `https://graph.instagram.com/v24.0/me/messages?access_token=${encodeURIComponent(user.access_token)}`
+    const accessToken = decryptApiKey(user.access_token) || user.access_token
+    const sendUrl = `https://graph.instagram.com/v24.0/me/messages?access_token=${encodeURIComponent(accessToken)}`
 
     const response = await fetch(sendUrl, {
       method: "POST",

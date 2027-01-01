@@ -1,16 +1,23 @@
 import { after, type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 const MEDIA_CACHE_TTL_MS = 5 * 60 * 1000
 const RESPONSE_HEADERS = { "Cache-Control": "private, max-age=60, stale-while-revalidate=300" }
 
 export async function GET(request: NextRequest) {
   try {
-    const searchParams = request.nextUrl.searchParams
-    const userId = searchParams.get("userId")
-    const forceRefresh = searchParams.get("refresh") === "true"
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
+    const searchParams = request.nextUrl.searchParams
+    const requestedUserId = searchParams.get("userId")
+    if (requestedUserId && requestedUserId !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const userId = authUserId
+    const forceRefresh = searchParams.get("refresh") === "true"
 
     const supabase = getSupabaseAdmin()
 
@@ -64,10 +71,11 @@ export async function GET(request: NextRequest) {
     }
 
     // 2. Fetch Media Concurrently
+    const accessToken = decryptApiKey(user.access_token) || user.access_token
     const promises = []
 
     if (user.business_account_id) {
-      const igUrl = `https://graph.facebook.com/v20.0/${user.business_account_id}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=24&access_token=${user.access_token}`
+      const igUrl = `https://graph.facebook.com/v20.0/${user.business_account_id}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=24&access_token=${encodeURIComponent(accessToken)}`
       promises.push(
         fetch(igUrl, { cache: "no-store" })
           .then((res) => res.json())
@@ -77,7 +85,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (user.page_id) {
-      const fbUrl = `https://graph.facebook.com/v20.0/${user.page_id}/posts?fields=id,message,created_time,full_picture,permalink_url&limit=24&access_token=${user.access_token}`
+      const fbUrl = `https://graph.facebook.com/v20.0/${user.page_id}/posts?fields=id,message,created_time,full_picture,permalink_url&limit=24&access_token=${encodeURIComponent(accessToken)}`
       promises.push(
         fetch(fbUrl, { cache: "no-store" })
           .then((res) => res.json())

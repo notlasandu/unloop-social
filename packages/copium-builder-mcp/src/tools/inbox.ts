@@ -1,4 +1,26 @@
+import crypto from 'crypto';
 import { supabase, getDefaultUser } from '../db.js';
+
+function decryptStoredToken(stored?: string | null): string {
+  const val = stored?.trim() || '';
+  if (!val.startsWith('enc:v1:')) return val;
+  const rawKey =
+    process.env.AI_KEY_ENCRYPTION_SECRET ||
+    process.env.CRON_SECRET ||
+    process.env.INSTAGRAM_APP_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!rawKey?.trim()) return val;
+  const parts = val.slice('enc:v1:'.length).split(':');
+  if (parts.length !== 3) return val;
+  try {
+    const key = crypto.createHash('sha256').update(rawKey.trim(), 'utf8').digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[0], 'base64url'));
+    decipher.setAuthTag(Buffer.from(parts[1], 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(parts[2], 'base64url')), decipher.final()]).toString('utf8');
+  } catch {
+    return val;
+  }
+}
 
 export const inboxTools = [
   {
@@ -181,7 +203,8 @@ export async function handleInboxTools(name: string, args: any) {
         }
       : { text: messageText };
 
-    const sendRes = await fetch(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(user.access_token)}`, {
+    const accessToken = decryptStoredToken(user.access_token);
+    const sendRes = await fetch(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(accessToken)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -295,7 +318,8 @@ export async function handleInboxTools(name: string, args: any) {
     const isFb = parentComment?.platform === 'facebook';
     const endpoint = isFb ? `${args.commentId}/comments` : `${args.commentId}/replies`;
 
-    const res = await fetch(`https://graph.facebook.com/v21.0/${endpoint}?access_token=${encodeURIComponent(user.access_token)}`, {
+    const accessToken = decryptStoredToken(user.access_token);
+    const res = await fetch(`https://graph.facebook.com/v21.0/${endpoint}?access_token=${encodeURIComponent(accessToken)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: replyText })

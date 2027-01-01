@@ -1,16 +1,23 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 const DEFAULT_LIMIT = 15
 const MAX_LIMIT = 50
 
 export async function GET(request: NextRequest) {
   try {
-    const sp = request.nextUrl.searchParams
-    const userId = sp.get("userId")
-    if (!userId) {
-      return NextResponse.json({ error: "Missing userId" }, { status: 400 })
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
+
+    const sp = request.nextUrl.searchParams
+    const requestedUserId = sp.get("userId")
+    if (requestedUserId && requestedUserId !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const userId = authUserId
 
     const supabase = getSupabaseAdmin()
 
@@ -25,6 +32,9 @@ export async function GET(request: NextRequest) {
 
       if (error) throw error
       if (!ev) return NextResponse.json({ error: "Event not found" }, { status: 404 })
+      if (ev.user_id && String(ev.user_id) !== authUserId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+      }
 
       let replyPreview: string | null = null
       const evData = (ev.data || {}) as Record<string, any>

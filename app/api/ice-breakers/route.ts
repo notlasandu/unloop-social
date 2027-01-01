@@ -1,12 +1,18 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 export async function GET(request: NextRequest) {
     try {
-        const searchParams = request.nextUrl.searchParams
-        const userId = searchParams.get("userId")
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-        if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
+        const requestedUserId = request.nextUrl.searchParams.get("userId")
+        if (requestedUserId && requestedUserId !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
 
         const supabase = await getSupabaseServerClient()
         const { data, error } = await supabase
@@ -26,10 +32,17 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json()
-        const { userId, iceBreakers } = body // Array of ice breakers
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-        if (!userId || !Array.isArray(iceBreakers)) {
+        const body = await request.json()
+        const { userId: requestedUserId, iceBreakers } = body // Array of ice breakers
+        if (requestedUserId && String(requestedUserId) !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
+
+        if (!Array.isArray(iceBreakers)) {
             return NextResponse.json({ error: "Invalid payload" }, { status: 400 })
         }
 
@@ -80,8 +93,9 @@ export async function POST(request: NextRequest) {
             // Actually, keeping it simple: We set them on IG. When user clicks, we get a Postback.
             // We need to know which response to send. 
 
+            const accessToken = decryptApiKey(user.access_token) || user.access_token
             const response = await fetch(
-                `https://graph.instagram.com/v21.0/me/messenger_profile?access_token=${user.access_token}`,
+                `https://graph.instagram.com/v21.0/me/messenger_profile?access_token=${encodeURIComponent(accessToken)}`,
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },

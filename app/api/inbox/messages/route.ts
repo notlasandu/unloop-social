@@ -1,12 +1,16 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { normalizeMessageId } from "@/lib/message-id"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 const DEFAULT_LIMIT = 40
 const MAX_LIMIT = 100
 
 export async function GET(request: NextRequest) {
     try {
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
         const conversationId = request.nextUrl.searchParams.get("conversationId")
         const before = request.nextUrl.searchParams.get("before")
         const rawLimit = Number(request.nextUrl.searchParams.get("limit"))
@@ -15,6 +19,16 @@ export async function GET(request: NextRequest) {
         if (!conversationId) return NextResponse.json({ error: "Missing conversationId" }, { status: 400 })
 
         const supabase = await getSupabaseServerClient()
+
+        const { data: convCheck } = await supabase
+            .from("conversations")
+            .select("user_id")
+            .eq("id", conversationId)
+            .maybeSingle()
+
+        if (!convCheck || String(convCheck.user_id) !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
 
         let query = supabase
             .from("messages")

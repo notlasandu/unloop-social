@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { normalizeMessageId } from "@/lib/message-id"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 type ConvWatermark = {
   id: string
@@ -35,23 +37,31 @@ async function batchUpsertMessages(supabase: any, rows: any[]) {
   }
 }
 
-export async function POST(_request: NextRequest) {
+export async function POST(request: NextRequest) {
   try {
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
+
     const supabase = getSupabaseAdmin()
 
     const { data: user } = await supabase
       .from("users")
       .select("id, username, access_token, page_id, business_account_id")
-      .limit(1)
+      .eq("id", authUserId)
       .single()
 
     if (!user?.access_token) {
       return NextResponse.json({ error: "No user or access token found" }, { status: 400 })
     }
 
-    const token = user.access_token
-    const pageId = user.page_id || "1353894244476166"
-    const igId = String(user.business_account_id || "17841423877461958")
+    const token = decryptApiKey(user.access_token) || user.access_token
+    const pageId = user.page_id || null
+    const igId = user.business_account_id ? String(user.business_account_id) : null
+    if (!pageId && !igId) {
+      return NextResponse.json({ error: "No Facebook Page or Instagram Business Account linked" }, { status: 400 })
+    }
     const userId = user.id
     const syncNow = new Date().toISOString()
 
@@ -61,15 +71,21 @@ export async function POST(_request: NextRequest) {
         .from("conversations")
         .select("id, platform, recipient_id, recipient_username, thread_id, last_synced_at")
         .eq("user_id", userId),
-      fetch(
-        `https://graph.facebook.com/v21.0/${igId}/conversations?fields=id,updated_time,participants,messages.limit(25){id,message,from,created_time}&limit=25&access_token=${encodeURIComponent(token)}`,
-      ).then((r) => r.json()),
-      fetch(
-        `https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(25){id,message,from,to,created_time}&limit=25&access_token=${encodeURIComponent(token)}`,
-      ).then((r) => r.json()),
-      fetch(
-        `https://graph.facebook.com/v21.0/${igId}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,comments{id,text,username,timestamp,like_count,replies{id,text,username,timestamp,like_count}}&limit=15&access_token=${encodeURIComponent(token)}`,
-      ).then((r) => r.json()),
+      igId
+        ? fetch(
+            `https://graph.facebook.com/v21.0/${igId}/conversations?fields=id,updated_time,participants,messages.limit(25){id,message,from,created_time}&limit=25&access_token=${encodeURIComponent(token)}`,
+          ).then((r) => r.json())
+        : Promise.resolve({ data: [] }),
+      pageId
+        ? fetch(
+            `https://graph.facebook.com/v21.0/${pageId}/conversations?fields=id,updated_time,participants,messages.limit(25){id,message,from,to,created_time}&limit=25&access_token=${encodeURIComponent(token)}`,
+          ).then((r) => r.json())
+        : Promise.resolve({ data: [] }),
+      igId
+        ? fetch(
+            `https://graph.facebook.com/v21.0/${igId}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,comments{id,text,username,timestamp,like_count,replies{id,text,username,timestamp,like_count}}&limit=15&access_token=${encodeURIComponent(token)}`,
+          ).then((r) => r.json())
+        : Promise.resolve({ data: [] }),
     ])
 
     const watermarkMap = new Map<string, ConvWatermark>()

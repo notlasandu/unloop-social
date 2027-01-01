@@ -1,11 +1,18 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { invalidateWebhookCache } from "@/lib/webhook-cache"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 export async function GET(request: NextRequest) {
   try {
-    const userId = request.nextUrl.searchParams.get("userId")
-    if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 })
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+    const requestedUserId = request.nextUrl.searchParams.get("userId")
+    if (requestedUserId && requestedUserId !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const userId = authUserId
 
     const supabase = getSupabaseAdmin()
 
@@ -27,9 +34,16 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId, name, trigger_source, trigger_type, trigger_value, content, specific_media_id, follow_up_steps, allow_dm_trigger } = await request.json()
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (!userId || !name || !trigger_value || !content || !trigger_source) {
+    const { userId: requestedUserId, name, trigger_source, trigger_type, trigger_value, content, specific_media_id, follow_up_steps, allow_dm_trigger } = await request.json()
+    if (requestedUserId && String(requestedUserId) !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const userId = authUserId
+
+    if (!name || !trigger_value || !content || !trigger_source) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 })
     }
 
@@ -75,12 +89,15 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
     const id = request.nextUrl.searchParams.get("id")
     if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 })
     const supabase = getSupabaseAdmin()
-    const { error } = await supabase.from("automations").delete().eq("id", id)
+    const { error } = await supabase.from("automations").delete().eq("id", id).eq("user_id", authUserId)
     if (error) throw error
-    invalidateWebhookCache()
+    invalidateWebhookCache(authUserId)
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error("[v0] Automations DELETE error:", error)
@@ -90,6 +107,9 @@ export async function DELETE(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
     const { id, name, trigger_source, trigger_type, trigger_value, content, specific_media_id, follow_up_steps, allow_dm_trigger } = await request.json()
 
     if (!id || !name || !trigger_value || !content) {
@@ -122,6 +142,7 @@ export async function PUT(request: NextRequest) {
       .from("automations")
       .update(updateData)
       .eq("id", id)
+      .eq("user_id", authUserId)
       .select()
       .single()
 
@@ -136,6 +157,9 @@ export async function PUT(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    const authUserId = await resolveAuthenticatedUserId(request)
+    if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
     const { id, is_active, action } = await request.json()
     if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 })
 
@@ -146,6 +170,7 @@ export async function PATCH(request: NextRequest) {
         .from("automations")
         .select("*")
         .eq("id", id)
+        .eq("user_id", authUserId)
         .single()
       if (fetchError || !original) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
@@ -168,6 +193,7 @@ export async function PATCH(request: NextRequest) {
       .from("automations")
       .update({ is_active })
       .eq("id", id)
+      .eq("user_id", authUserId)
       .select()
       .single()
 

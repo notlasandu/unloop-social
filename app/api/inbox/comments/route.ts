@@ -1,12 +1,21 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { resolveAuthenticatedUserId } from "@/lib/session-server"
+import { decryptApiKey } from "@/lib/secret-crypto"
 
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 100
 
 export async function GET(request: NextRequest) {
     try {
-        const userId = request.nextUrl.searchParams.get("userId")
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+        const requestedUserId = request.nextUrl.searchParams.get("userId")
+        if (requestedUserId && requestedUserId !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
         const platform = request.nextUrl.searchParams.get("platform")
         const postId = request.nextUrl.searchParams.get("postId")
         const cursor = request.nextUrl.searchParams.get("cursor")
@@ -94,8 +103,15 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
+        const authUserId = await resolveAuthenticatedUserId(request)
+        if (!authUserId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
         const body = await request.json()
-        const { userId, commentId, message, platform } = body
+        const { userId: requestedUserId, commentId, message, platform } = body
+        if (requestedUserId && String(requestedUserId) !== authUserId) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+        }
+        const userId = authUserId
 
         if (!commentId || !message?.trim()) {
             return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
@@ -107,7 +123,7 @@ export async function POST(request: NextRequest) {
         const { data: user } = await supabase
             .from("users")
             .select("access_token, username")
-            .eq("id", userId || 1618667293386976)
+            .eq("id", userId)
             .single()
 
         if (!user?.access_token) {
@@ -119,14 +135,16 @@ export async function POST(request: NextRequest) {
             .from("post_comments")
             .select("*")
             .eq("id", commentId)
+            .eq("user_id", userId)
             .single()
 
         const targetPlatform = platform || existingComment?.platform || 'instagram'
 
         // 3. Post reply to Meta Graph API
+        const accessToken = decryptApiKey(user.access_token) || user.access_token
         const endpoint = targetPlatform === 'facebook'
-            ? `https://graph.facebook.com/v21.0/${commentId}/comments?access_token=${user.access_token}`
-            : `https://graph.facebook.com/v21.0/${commentId}/replies?access_token=${user.access_token}`
+            ? `https://graph.facebook.com/v21.0/${commentId}/comments?access_token=${encodeURIComponent(accessToken)}`
+            : `https://graph.facebook.com/v21.0/${commentId}/replies?access_token=${encodeURIComponent(accessToken)}`
 
         const res = await fetch(endpoint, {
             method: "POST",
