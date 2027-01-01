@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react"
 import Link from "next/link"
-import { Bell, AlertTriangle, Bot, AlertCircle, Gauge, RefreshCw, CheckCircle2 } from "lucide-react"
+import { Bell, AlertTriangle, Bot, AlertCircle, Gauge, RefreshCw, CheckCircle2, Check, Trash2 } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -54,6 +54,31 @@ export function NotificationsBell({ className }: { className?: string }) {
     }
   }, [open, fetchNotifications])
 
+  const clearSystemAlerts = async () => {
+    try {
+      await fetch("/api/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear_system" }),
+      })
+      await fetchNotifications()
+    } catch {}
+  }
+
+  const dismissAttentionItem = async (e: React.MouseEvent, conversationId?: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!conversationId) return
+    try {
+      await fetch(`/api/inbox/conversations/${conversationId}/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearAttention: true }),
+      })
+      await fetchNotifications()
+    } catch {}
+  }
+
   const totalCount = attentionCount + systemCount
   const visibleItems = items.filter((item) => item.category === tab)
 
@@ -80,17 +105,31 @@ export function NotificationsBell({ className }: { className?: string }) {
         <SheetHeader className="px-4 pt-3.5 pb-3 border-b border-border space-y-3 text-left">
           <div className="flex h-9 items-center justify-between pr-10">
             <SheetTitle className="text-base font-semibold">Notifications</SheetTitle>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={fetchNotifications}
-              disabled={loading}
-              aria-label="Refresh notifications"
-              className="h-9 w-9 text-muted-foreground hover:text-foreground"
-            >
-              <RefreshCw className={cn("w-4 h-4", loading && "animate-spin")} aria-hidden="true" />
-            </Button>
+            <div className="flex items-center gap-1">
+              {tab === "system" && systemCount > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearSystemAlerts}
+                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Clear</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={fetchNotifications}
+                disabled={loading}
+                aria-label="Refresh notifications"
+                className="h-9 w-9 text-muted-foreground hover:text-foreground"
+              >
+                <RefreshCw className={cn("w-4 h-4", loading && "animate-spin")} aria-hidden="true" />
+              </Button>
+            </div>
           </div>
 
           <div role="tablist" aria-label="Notification categories" className="grid grid-cols-2 gap-1 p-1 bg-muted rounded-xl">
@@ -171,9 +210,22 @@ export function NotificationsBell({ className }: { className?: string }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-semibold text-foreground truncate">{item.title}</p>
-                    <span className="text-[11px] text-muted-foreground shrink-0">
-                      {formatRelative(item.createdAt)}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.conversationId && (
+                        <button
+                          type="button"
+                          onClick={(e) => void dismissAttentionItem(e, item.conversationId)}
+                          title="Mark as read & clear"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <Check className="size-3" aria-hidden="true" />
+                          <span>Read</span>
+                        </button>
+                      )}
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatRelative(item.createdAt)}
+                      </span>
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground mt-1 line-clamp-2 [overflow-wrap:anywhere]">
                     {item.description}

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import { Brain, ChevronLeft, ChevronRight, LogOut, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { NotificationsBell } from "@/components/layout/NotificationsBell"
 
 const NAV = [
   { href: "/dashboard", label: "Home", icon: "/icons/home.svg" },
@@ -41,10 +42,10 @@ export function Sidebar({ className, username = "creator", profilePic, onLogout,
           <img src="/apple-icon.png" alt="" className="size-8 shrink-0 rounded-lg" />
           {!collapsed && <span className="text-sm font-semibold tracking-tight">Unloop Social</span>}
         </Link>
-        {!collapsed && onToggle && <button onClick={onToggle} aria-label="Collapse sidebar" title="Collapse sidebar" className="ml-auto flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"><ChevronLeft className="size-4" /></button>}
+        {!collapsed && <div className="ml-auto flex items-center gap-1"><NotificationsBell className="size-8" />{onToggle && <button onClick={onToggle} aria-label="Collapse sidebar" title="Collapse sidebar" className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"><ChevronLeft className="size-4" /></button>}</div>}
       </div>
 
-      {collapsed && onToggle && <div className="px-3 pt-3"><button onClick={onToggle} aria-label="Expand sidebar" title="Expand sidebar" className="flex size-10 w-full items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"><ChevronRight className="size-4" /></button></div>}
+      {collapsed && <div className="px-3 pt-3 flex flex-col items-center gap-1"><NotificationsBell className="size-9" />{onToggle && <button onClick={onToggle} aria-label="Expand sidebar" title="Expand sidebar" className="flex size-10 w-full items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"><ChevronRight className="size-4" /></button>}</div>}
 
       <nav className="flex-1 flex flex-col px-3 py-3" aria-label="Dashboard navigation">
         <div className="space-y-1">

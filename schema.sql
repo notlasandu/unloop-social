@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   ai_business_whatsapp TEXT DEFAULT NULL,
   ai_business_email TEXT DEFAULT NULL,
   ai_diagnostic_url TEXT DEFAULT NULL,
+  notifications_cleared_at TIMESTAMPTZ DEFAULT NULL,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -106,6 +107,22 @@ CREATE TABLE IF NOT EXISTS public.messages (
 CREATE TABLE IF NOT EXISTS public.webhook_dedup (
   event_key TEXT PRIMARY KEY,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
+-- 15. Table: public.push_subscriptions
+-- Purpose: Web Push (VAPID) browser subscriptions per user for real-time
+-- escalation, error, quota, and AI failure notifications.
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ==========================================
@@ -182,6 +199,22 @@ CREATE TABLE IF NOT EXISTS public.webhook_dedup (
 );
 
 -- ==========================================
+-- 15. Table: public.push_subscriptions
+-- Purpose: Web Push (VAPID) browser subscriptions per user for real-time
+-- escalation, error, quota, and AI failure notifications.
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
 -- 8. Table: public.content_pool
 -- ==========================================
 CREATE TABLE IF NOT EXISTS public.content_pool (
@@ -238,6 +271,22 @@ CREATE TABLE IF NOT EXISTS public.reels_posts (
 CREATE TABLE IF NOT EXISTS public.webhook_dedup (
   event_key TEXT PRIMARY KEY,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
+-- 15. Table: public.push_subscriptions
+-- Purpose: Web Push (VAPID) browser subscriptions per user for real-time
+-- escalation, error, quota, and AI failure notifications.
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ==========================================
@@ -298,6 +347,22 @@ CREATE TABLE IF NOT EXISTS public.webhook_dedup (
 );
 
 -- ==========================================
+-- 15. Table: public.push_subscriptions
+-- Purpose: Web Push (VAPID) browser subscriptions per user for real-time
+-- escalation, error, quota, and AI failure notifications.
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
 -- Indexes for performance
 -- ==========================================
 CREATE INDEX IF NOT EXISTS idx_conversations_user_platform_recipient ON public.conversations(user_id, platform, recipient_id);
@@ -314,6 +379,7 @@ CREATE INDEX IF NOT EXISTS idx_scheduler_next_run ON public.scheduler_config(nex
 CREATE INDEX IF NOT EXISTS idx_reels_posts_user_status ON public.reels_posts(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_unlock_attempts_updated ON public.unlock_attempts(updated_at);
 CREATE INDEX IF NOT EXISTS idx_webhook_dedup_created_at ON public.webhook_dedup(created_at);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id ON public.push_subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_dm_link_executions_recipient ON public.dm_link_executions(recipient_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_users_business_account_id ON public.users(business_account_id) WHERE business_account_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_users_page_id ON public.users(page_id) WHERE page_id IS NOT NULL;
@@ -510,6 +576,7 @@ ALTER TABLE public.dm_queue ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.unlock_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dm_link_executions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_dedup ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
 
 -- =========================================================================
 -- RPC: bump_unlock_attempt -- atomic increment with TTL reset

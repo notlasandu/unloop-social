@@ -1,9 +1,11 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
 export interface NotificationItem {
   id: string
+  conversationId?: string
   category: "attention" | "system"
   kind: "escalated" | "draft" | "error" | "quota"
   title: string
@@ -11,6 +13,88 @@ export interface NotificationItem {
   createdAt: string
   href: string
   platform?: string
+}
+
+const ALERT_EVENT_TYPES = [
+  "ai_dm_send_failed",
+  "ai_dm_aborted",
+  "ai_dm_exception",
+  "ai_reply_failed",
+  "ai_quota_exhausted",
+  "ai_decision_ignored",
+  "webhook_message_save_error",
+  "automation_send_failed",
+]
+
+function formatAlertEvent(ev: any): { title: string; description: string; kind: "error" | "quota"; href: string } {
+  const data = ev?.data || {}
+  const convHref = data.conversationId ? `/dashboard/inbox?conversationId=${data.conversationId}` : "/dashboard/diagnostics"
+
+  switch (ev.event_type) {
+    case "ai_quota_exhausted":
+      return {
+        title: "AI Quota Exhausted",
+        description: data.reason || "Daily Gemini quota reached; AI paused until reset.",
+        kind: "quota",
+        href: "/dashboard/ai-assistant",
+      }
+    case "ai_dm_send_failed":
+      return {
+        title: "AI DM Send Failed",
+        description: data.detail || "Meta API rejected the outgoing AI reply.",
+        kind: "error",
+        href: convHref,
+      }
+    case "ai_dm_aborted":
+      return {
+        title: "AI DM Aborted",
+        description: data.detail || "AI reply aborted before sending.",
+        kind: "error",
+        href: convHref,
+      }
+    case "ai_dm_exception":
+      return {
+        title: "Server Error in AI DM",
+        description: data.error || "Unhandled exception while processing AI DM.",
+        kind: "error",
+        href: "/dashboard/diagnostics",
+      }
+    case "ai_reply_failed":
+      return {
+        title: "AI Reply Generation Failed",
+        description: data.reason || "Model returned no reply.",
+        kind: "error",
+        href: convHref,
+      }
+    case "ai_decision_ignored":
+      return {
+        title: "AI Decided Not to Reply",
+        description: data.preview ? `Ignored: "${data.preview}"` : "Decision router marked DM as ignore.",
+        kind: "quota",
+        href: convHref,
+      }
+    case "webhook_message_save_error":
+      return {
+        title: "Webhook Save Error",
+        description: data.message || "Failed to persist incoming DM.",
+        kind: "error",
+        href: "/dashboard/diagnostics",
+      }
+    case "automation_send_failed":
+      return {
+        title: "Automation Reply Failed",
+        description: data.error || "Failed to deliver automation DM.",
+        kind: "error",
+        href: "/dashboard/diagnostics",
+      }
+    default:
+      return {
+        title: `Failed ${ev.event_type || "event"}`,
+        description: data.error || data.detail || data.message || "Check Diagnostics for details.",
+        kind: "error",
+        href: "/dashboard/diagnostics",
+      }
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -23,7 +107,7 @@ export async function GET(request: NextRequest) {
     const supabase = await getSupabaseServerClient()
     const sinceIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()
 
-    const [convRes, errRes, userRes] = await Promise.all([
+    const [convRes, userRes] = await Promise.all([
       supabase
         .from("conversations")
         .select(
@@ -34,27 +118,35 @@ export async function GET(request: NextRequest) {
         .order("last_message_at", { ascending: false })
         .limit(25),
       supabase
-        .from("webhook_events")
-        .select("id, event_type, error_message, created_at")
-        .eq("user_id", sessionUserId)
-        .eq("status", "error")
-        .gte("created_at", sinceIso)
-        .order("created_at", { ascending: false })
-        .limit(10),
-      supabase
         .from("users")
-        .select("ai_mode, ai_tokens_used_today, ai_daily_token_budget, groq_api_key")
+        .select("ai_mode, ai_tokens_used_today, ai_daily_token_budget, groq_api_key, notifications_cleared_at")
         .eq("id", sessionUserId)
         .maybeSingle(),
     ])
+
+    const user = userRes.data
+    const clearedAt = user?.notifications_cleared_at
+    const eventsAfterIso =
+      clearedAt && new Date(clearedAt).getTime() > new Date(sinceIso).getTime()
+        ? clearedAt
+        : sinceIso
+
+    const { data: errRows } = await supabase
+      .from("webhook_events")
+      .select("id, event_type, data, processed_at")
+      .eq("user_id", sessionUserId)
+      .in("event_type", ALERT_EVENT_TYPES)
+      .gte("processed_at", eventsAfterIso)
+      .order("processed_at", { ascending: false })
+      .limit(20)
 
     const items: NotificationItem[] = []
 
     for (const c of convRes.data || []) {
       const isEscalated = c.ai_playbook_status === "escalated"
-      const hasDraft = Boolean(c.ai_draft_reply)
       items.push({
         id: `conv_${c.id}`,
+        conversationId: c.id,
         category: "attention",
         kind: isEscalated ? "escalated" : "draft",
         title: `@${c.recipient_username}`,
@@ -67,7 +159,6 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    const user = userRes.data
     if (user) {
       if (user.ai_mode && user.ai_mode !== "off" && !user.groq_api_key) {
         items.push({
@@ -96,15 +187,16 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    for (const err of errRes.data || []) {
+    for (const ev of errRows || []) {
+      const formatted = formatAlertEvent(ev)
       items.push({
-        id: `err_${err.id}`,
+        id: `err_${ev.id}`,
         category: "system",
-        kind: "error",
-        title: `Failed ${err.event_type || "event"}`,
-        description: err.error_message || "Check Diagnostics for error details.",
-        createdAt: err.created_at,
-        href: "/dashboard/diagnostics",
+        kind: formatted.kind,
+        title: formatted.title,
+        description: formatted.description,
+        createdAt: ev.processed_at,
+        href: formatted.href,
       })
     }
 
@@ -120,5 +212,31 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("[Notifications] GET error:", error)
     return NextResponse.json({ error: "Failed to load notifications" }, { status: 500 })
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const sessionUserId = await resolveAuthenticatedUserId(request)
+  if (!sessionUserId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  try {
+    const body = await request.json().catch(() => ({}))
+    const action = body?.action
+    const supabase = getSupabaseAdmin()
+
+    if (action === "clear_system") {
+      await supabase
+        .from("users")
+        .update({ notifications_cleared_at: new Date().toISOString() })
+        .eq("id", sessionUserId)
+      return NextResponse.json({ ok: true })
+    }
+
+    return NextResponse.json({ error: "Unknown action" }, { status: 400 })
+  } catch (error) {
+    console.error("[Notifications] POST error:", error)
+    return NextResponse.json({ error: "Failed to update notifications" }, { status: 500 })
   }
 }

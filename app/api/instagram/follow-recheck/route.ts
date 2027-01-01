@@ -9,6 +9,7 @@ import {
 import { buildFollowGateCard, sendButtonTemplateDM, sendCardDM } from "@/lib/instagram-api"
 import { normalizeMessageId } from "@/lib/message-id"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
+import { sendPushToUser } from "@/lib/push-notifications"
 
 function parseContent(raw: any) {
   if (!raw) return {}
@@ -83,6 +84,21 @@ export async function POST(request: NextRequest) {
           },
         },
       )
+      if (!result?.ok) {
+        await Promise.all([
+          supabase.from("webhook_events").insert({
+            event_type: "automation_send_failed",
+            user_id: user.id,
+            data: { automationId: match.id, error: (result as any)?.error || "Follow-gate unlock send failed" },
+          }),
+          sendPushToUser(user.id, {
+            title: "Follow-Gate Delivery Failed",
+            body: `Failed to deliver "${match.name}" to @${payload.senderId}`,
+            href: "/dashboard/diagnostics",
+            kind: "error",
+          }),
+        ])
+      }
       if (result?.ok && payload.conversationId) {
         await supabase.from("messages").upsert(
           {

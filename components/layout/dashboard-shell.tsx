@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Sidebar } from "@/components/layout/sidebar"
 import { MobileNav } from "@/components/layout/mobile-nav"
 import { NotificationsBell } from "@/components/layout/NotificationsBell"
+import { PushNotificationManager } from "@/components/layout/PushNotificationManager"
 import { useInstagramSession } from "@/hooks/use-instagram-session"
 import { Zap } from "lucide-react"
 import { PageLoader } from "@/components/ui/unloop-loader"
@@ -66,6 +67,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="dashboard-canvas flex-1 min-w-0 relative overflow-x-clip">{children}</main>
+        <PushNotificationManager />
       </div>
 
       {/* Business Portfolio Not Connected Modal */}

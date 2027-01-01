@@ -39,6 +39,7 @@ import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-trackin
 import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
 import { normalizeMessageId } from "@/lib/message-id"
 import { claimWebhookEvent } from "@/lib/webhook-dedup"
+import { sendPushToUser } from "@/lib/push-notifications"
 import { decryptApiKey } from "@/lib/secret-crypto"
 import { evaluateIncomingDmDecision } from "@/lib/ai-decision-router"
 import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
@@ -937,7 +938,7 @@ export async function POST(request: NextRequest) {
           try {
             const { data: existing } = await supabase
               .from("conversations")
-              .select("id")
+              .select("id, unread_count, recipient_username")
               .eq("user_id", user.id)
               .eq("platform", dmPlatform)
               .eq("recipient_id", senderId)
@@ -957,10 +958,11 @@ export async function POST(request: NextRequest) {
                   recipient_id: senderId,
                   recipient_username: realUsername,
                   platform: dmPlatform,
+                  unread_count: 1,
                   last_message_snippet: triggerValue.slice(0, 150),
                   last_message_at: new Date().toISOString(),
                 })
-                .select("id")
+                .select("id, recipient_username")
                 .single()
               conv = newConv
             } else {
@@ -968,6 +970,7 @@ export async function POST(request: NextRequest) {
               await supabase
                 .from("conversations")
                 .update({
+                  unread_count: (existing.unread_count || 0) + 1,
                   last_message_at: new Date().toISOString(),
                   last_message_snippet: triggerValue.slice(0, 150),
                   updated_at: new Date().toISOString(),
@@ -1398,6 +1401,15 @@ export async function POST(request: NextRequest) {
                                   },
                                 }),
                               ])
+                              after(async () => {
+                                await sendPushToUser(user.id, {
+                                  title: `AI Skipped Reply (@${conv.recipient_username || senderId})`,
+                                  body: triggerValue.slice(0, 100),
+                                  href: `/dashboard/inbox?conversationId=${conv.id}`,
+                                  tag: `ai-ignored-${conv.id}`,
+                                  kind: "ai_ignored",
+                                })
+                              })
                               console.log(`[webhook] 🙈 Decision pre-router ignored DM from ${senderId} (not marked seen)`)
                               continue
                             }
@@ -1427,6 +1439,15 @@ export async function POST(request: NextRequest) {
                                   },
                                 }),
                               ])
+                              after(async () => {
+                                await sendPushToUser(user.id, {
+                                  title: `Needs You: @${conv.recipient_username || senderId}`,
+                                  body: escalationReason || triggerValue.slice(0, 100),
+                                  href: `/dashboard/inbox?conversationId=${conv.id}`,
+                                  tag: `escalated-${conv.id}`,
+                                  kind: "escalated",
+                                })
+                              })
                               if (user.ai_escalation_draft_model?.trim()) {
                                 after(async () => {
                                   await generateEscalationDraft({

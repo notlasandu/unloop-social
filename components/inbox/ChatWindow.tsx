@@ -15,6 +15,7 @@ import {
   PanelRight,
   RefreshCw,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -628,6 +629,37 @@ export function ChatWindow({
 
         {conversation && (
           <div className="flex items-center gap-1.5 shrink-0">
+            {((conversation.unread_count || 0) > 0 || isEscalated || Boolean(conversation.ai_draft_reply)) && (
+              <button
+                type="button"
+                disabled={aiUpdating}
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`/api/inbox/conversations/${conversation.id}/read`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ clearAttention: true }),
+                    })
+                    if (res.ok) {
+                      onConversationPatch?.({
+                        unread_count: 0,
+                        ai_playbook_status: isEscalated ? "idle" : conversation.ai_playbook_status,
+                        ai_escalation_reason: null,
+                        ai_draft_reply: null,
+                      })
+                      toast.success("Marked as read & cleared")
+                    }
+                  } catch {
+                    toast.error("Failed to mark as read")
+                  }
+                }}
+                title="Mark as read & clear from Needs You"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 min-h-[38px] md:min-h-[32px] text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors shrink-0"
+              >
+                <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Mark Read</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowLeadPanel((v) => !v)}

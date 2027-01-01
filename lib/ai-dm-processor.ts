@@ -8,6 +8,7 @@ import { retrieveVoiceExamples } from "./ai-voice-pool"
 import { normalizeMessageId } from "./message-id"
 import { decryptApiKey } from "./secret-crypto"
 import { updateAgentTrace, type AgentTraceStep } from "./ai-trace"
+import { sendPushToUser } from "./push-notifications"
 import type { DelayedAiDmPayload } from "./qstash"
 
 function nextMidnightPacificIso(): string {
@@ -358,6 +359,13 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
         event_type: "ai_quota_exhausted",
         user_id: user.id,
         data: { conversationId: conv.id, recipientId: conv.recipient_id, reason: aiResult.reason },
+      }),
+      sendPushToUser(user.id, {
+        title: "Daily AI Quota Exhausted",
+        body: aiResult.reason || "Gemini daily limit reached; AI replies paused until reset.",
+        href: "/dashboard/ai-assistant",
+        tag: `quota-exhausted-${user.id}`,
+        kind: "quota",
       }),
       updateAgentTrace({
         supabase,

@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { verifyQstashRequest, type DelayedAutomationSendPayload } from "@/lib/qstash"
 import { responsePreviewText, sendAutomationResponse } from "@/lib/automation-sender"
 import { normalizeMessageId } from "@/lib/message-id"
+import { sendPushToUser } from "@/lib/push-notifications"
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text()
@@ -46,6 +47,22 @@ export async function POST(request: NextRequest) {
         },
       },
     )
+
+    if (!result?.ok) {
+      await Promise.all([
+        supabase.from("webhook_events").insert({
+          event_type: "automation_send_failed",
+          user_id: user.id,
+          data: { automationId: payload.automationId, error: (result as any)?.error || "Delayed automation send failed" },
+        }),
+        sendPushToUser(user.id, {
+          title: "Delayed Automation Failed",
+          body: `Failed to send delayed reply to @${payload.recipientUsername || payload.senderId}`,
+          href: "/dashboard/diagnostics",
+          kind: "error",
+        }),
+      ])
+    }
 
     if (result?.ok && payload.conversationId) {
       await supabase.from("messages").upsert(

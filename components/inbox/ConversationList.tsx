@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useMemo } from "react"
-import { Search, RefreshCw, X } from "lucide-react"
+import { Search, RefreshCw, X, CheckCheck } from "lucide-react"
 import { SectionLoader } from "@/components/ui/unloop-loader"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
@@ -56,7 +56,7 @@ export function ConversationList({
 }: ConversationListProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
-  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you" | "hot">("all")
+  const [platformFilter, setPlatformFilter] = useState<"all" | InboxPlatform | "needs_you" | "hot" | "unread">("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -161,6 +161,32 @@ export function ConversationList({
     await fetchConversations()
   }
 
+  const unreadCount = useMemo(
+    () => conversations.filter((c) => (c.unread_count || 0) > 0).length,
+    [conversations],
+  )
+
+  const handleMarkAllRead = async () => {
+    setConversations((prev) =>
+      prev.map((c) => ({
+        ...c,
+        unread_count: 0,
+        ai_playbook_status: c.ai_playbook_status === "escalated" ? "idle" : c.ai_playbook_status,
+        ai_escalation_reason: null,
+        ai_draft_reply: null,
+      })),
+    )
+    invalidateCache(`inbox_convs_${userId}_all`)
+    invalidateCache(`inbox_convs_${userId}_needs_you`)
+    try {
+      await fetch("/api/inbox/conversations/mark-all-read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearAttention: true }),
+      })
+    } catch {}
+  }
+
   const needsYouCount = useMemo(
     () => conversations.filter((c) => c.ai_playbook_status === "escalated" || Boolean(c.ai_draft_reply)).length,
     [conversations],
@@ -178,7 +204,9 @@ export function ConversationList({
 
   const filteredConversations = useMemo(() => {
     return conversations.filter((c) => {
-      if (platformFilter === "needs_you") {
+      if (platformFilter === "unread") {
+        if ((c.unread_count || 0) <= 0) return false
+      } else if (platformFilter === "needs_you") {
         if (c.ai_playbook_status !== "escalated" && !c.ai_draft_reply) return false
       } else if (platformFilter === "hot") {
         const isHot =
@@ -207,20 +235,34 @@ export function ConversationList({
       <div className="px-4 pt-3.5 pb-3 border-b border-border space-y-3 shrink-0 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <InboxTabSwitcher activeTab={activeTab} onTabChange={onTabChange} />
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            aria-label="Sync conversations"
-            className="h-10 w-10 md:h-8 md:w-8 text-muted-foreground hover:text-foreground shrink-0"
-          >
-            <RefreshCw className={cn("w-4 h-4", isRefreshing && "animate-spin")} aria-hidden="true" />
-          </Button>
+          <div className="flex items-center gap-1 shrink-0">
+            {(unreadCount > 0 || needsYouCount > 0) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleMarkAllRead()}
+                aria-label="Mark all as read"
+                title="Mark all as read & clear"
+                className="h-10 w-10 md:h-8 md:w-8 text-muted-foreground hover:text-foreground shrink-0"
+              >
+                <CheckCheck className="w-4 h-4" aria-hidden="true" />
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+              aria-label="Sync conversations"
+              className="h-10 w-10 md:h-8 md:w-8 text-muted-foreground hover:text-foreground shrink-0"
+            >
+              <RefreshCw className={cn("w-4 h-4", isRefreshing && "animate-spin")} aria-hidden="true" />
+            </Button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-          {(["all", "hot", "needs_you", "instagram", "facebook"] as const).map((p) => {
+          {(["all", "unread", "hot", "needs_you", "instagram", "facebook"] as const).map((p) => {
             const active = platformFilter === p
             return (
               <button
@@ -237,6 +279,8 @@ export function ConversationList({
                 <span>
                   {p === "all"
                     ? "All"
+                    : p === "unread"
+                    ? "Unread"
                     : p === "hot"
                     ? "🔥 Hot"
                     : p === "needs_you"
@@ -245,6 +289,16 @@ export function ConversationList({
                     ? "IG"
                     : "FB"}
                 </span>
+                {p === "unread" && unreadCount > 0 && (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.2 rounded-full text-[10px] font-bold leading-tight",
+                      active ? "bg-primary-foreground text-primary" : "bg-sky-500/20 text-sky-500"
+                    )}
+                  >
+                    {unreadCount}
+                  </span>
+                )}
                 {p === "hot" && hotCount > 0 && (
                   <span
                     className={cn(
@@ -302,6 +356,7 @@ export function ConversationList({
           filteredConversations.map((conv) => {
             const isSelected = selectedId === conv.id
             const isFb = conv.platform === "facebook"
+            const isUnread = (conv.unread_count || 0) > 0
             const isEscalated = conv.ai_playbook_status === "escalated"
             const hasDraft = Boolean(conv.ai_draft_reply) && !isEscalated
             const initial = (conv.recipient_username || "U").slice(0, 1).toUpperCase()
@@ -310,7 +365,14 @@ export function ConversationList({
               <button
                 key={conv.id}
                 type="button"
-                onClick={() => onSelect(conv)}
+                onClick={() => {
+                  if (isUnread) {
+                    setConversations((prev) =>
+                      prev.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c)),
+                    )
+                  }
+                  onSelect(conv)
+                }}
                 className={cn(
                   "w-full px-4 py-3.5 min-h-[72px] flex items-center gap-3.5 text-left transition-colors",
                   isEscalated && "border-l-2 border-l-amber-500",
@@ -370,12 +432,17 @@ export function ConversationList({
                           AI Draft
                         </span>
                       )}
+                      {isUnread && (
+                        <span className="rounded-full bg-sky-500 text-white px-1.5 py-0.2 text-[10px] font-bold leading-tight">
+                          {conv.unread_count}
+                        </span>
+                      )}
                       <span className="text-[11px] text-muted-foreground whitespace-nowrap">
                         {formatSmartTime(conv.last_message_at)}
                       </span>
                     </div>
                   </div>
-                  <p className="text-[13px] md:text-xs text-muted-foreground truncate">
+                  <p className={cn("text-[13px] md:text-xs truncate", isUnread ? "text-foreground font-medium" : "text-muted-foreground")}>
                     {formatSnippet(conv.last_message_snippet)}
                   </p>
                 </div>

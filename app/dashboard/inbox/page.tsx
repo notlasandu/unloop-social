@@ -109,6 +109,17 @@ export default function InboxPage() {
     return null
   }
 
+  const handleSelectConversation = (conv: Conversation) => {
+    setSelectedConv({ ...conv, unread_count: 0 })
+    if ((conv.unread_count || 0) > 0) {
+      void fetch(`/api/inbox/conversations/${conv.id}/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearAttention: false }),
+      }).catch(() => {})
+    }
+  }
+
   return (
     <div className="h-[calc(100dvh-4rem)] md:h-dvh w-full m-0 border-0 rounded-none overflow-hidden bg-background flex">
       {activeTab === "dm" ? (
@@ -123,7 +134,7 @@ export default function InboxPage() {
             <ConversationList
               userId={userId}
               selectedId={selectedConv?.id || null}
-              onSelect={setSelectedConv}
+              onSelect={handleSelectConversation}
               activeTab={activeTab}
               onTabChange={setActiveTab}
               liveConversation={liveConversation}
