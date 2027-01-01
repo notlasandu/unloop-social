@@ -46,6 +46,39 @@ export async function GET(request: NextRequest) {
         const items = hasMore ? list.slice(0, limit) : list
         const nextCursor = hasMore ? items[items.length - 1]?.last_message_at ?? null : null
 
+        // Enrich generic "[Attachment]" snippets with the matched automation execution name
+        const attachmentConvs = items.filter((c: any) => c.last_message_snippet === "[Attachment]")
+        if (attachmentConvs.length > 0) {
+            const recipientIds = Array.from(new Set(attachmentConvs.map((c: any) => c.recipient_id).filter(Boolean)))
+            if (recipientIds.length > 0) {
+                const { data: execs } = await supabase
+                    .from("dm_link_executions")
+                    .select("recipient_id, trigger_source, created_at, automations(name)")
+                    .eq("user_id", userId)
+                    .in("recipient_id", recipientIds)
+                    .order("created_at", { ascending: false })
+                    .limit(200)
+
+                const execMap = new Map<string, any>()
+                for (const ex of execs || []) {
+                    if (!execMap.has(ex.recipient_id)) execMap.set(ex.recipient_id, ex)
+                }
+
+                for (const c of attachmentConvs) {
+                    const ex = execMap.get(c.recipient_id)
+                    if (ex) {
+                        const autoName = ex.automations?.name
+                        c.last_message_snippet =
+                            ex.trigger_source === "ai_diagnostic_card"
+                                ? "📋 Sent Business Diagnostic"
+                                : autoName
+                                  ? `⚡ Automation: ${autoName}`
+                                  : "⚡ Sent Automation"
+                    }
+                }
+            }
+        }
+
         // Return array directly when no pagination params are requested for backwards compatibility,
         // or return paginated envelope when paginated=true is passed.
         if (request.nextUrl.searchParams.get("paginated") === "true") {

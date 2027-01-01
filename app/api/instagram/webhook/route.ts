@@ -773,6 +773,53 @@ export async function POST(request: NextRequest) {
                 : new Date().toISOString()
 
             try {
+              const echoMid = event.message?.mid
+                ? normalizeMessageId(event.message.mid)
+                : `mid_echo_${Date.now()}_${Math.random()}`
+              const { data: existingBotMsg } = event.message?.mid
+                ? await supabase
+                    .from("messages")
+                    .select("id, sender_type")
+                    .eq("id", echoMid)
+                    .maybeSingle()
+                : { data: null }
+
+              if (existingBotMsg?.sender_type === "bot") {
+                continue
+              }
+
+              let resolvedEchoText = echoText
+              if (resolvedEchoText === "[Attachment]") {
+                const firstAtt = event.message?.attachments?.[0]
+                const attTitle =
+                  firstAtt?.payload?.generic?.elements?.[0]?.title ||
+                  firstAtt?.payload?.title ||
+                  firstAtt?.payload?.text
+                if (typeof attTitle === "string" && attTitle.trim()) {
+                  resolvedEchoText = `⚡ ${attTitle.trim()}`
+                } else {
+                  const since5m = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+                  const { data: recentExec } = await supabase
+                    .from("dm_link_executions")
+                    .select("trigger_source, automations(name)")
+                    .eq("user_id", user.id)
+                    .eq("recipient_id", contactId)
+                    .gte("created_at", since5m)
+                    .order("created_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle()
+                  if (recentExec) {
+                    const autoName = (recentExec as any)?.automations?.name
+                    resolvedEchoText =
+                      recentExec.trigger_source === "ai_diagnostic_card"
+                        ? "📋 Sent Business Diagnostic"
+                        : autoName
+                          ? `⚡ Automation: ${autoName}`
+                          : "⚡ Sent Automation"
+                  }
+                }
+              }
+
               const { data: existing } = await supabase
                 .from("conversations")
                 .select("id")
@@ -795,7 +842,7 @@ export async function POST(request: NextRequest) {
                     recipient_id: contactId,
                     recipient_username: realUsername,
                     platform: dmPlatform,
-                    last_message_snippet: echoText.slice(0, 150),
+                    last_message_snippet: resolvedEchoText.slice(0, 150),
                     last_message_at: msgCreatedAt,
                     updated_at: new Date().toISOString(),
                   })
@@ -807,28 +854,13 @@ export async function POST(request: NextRequest) {
                   .from("conversations")
                   .update({
                     last_message_at: msgCreatedAt,
-                    last_message_snippet: echoText.slice(0, 150),
+                    last_message_snippet: resolvedEchoText.slice(0, 150),
                     updated_at: new Date().toISOString(),
                   })
                   .eq("id", convId)
               }
 
               if (convId) {
-                const echoMid = event.message?.mid
-                  ? normalizeMessageId(event.message.mid)
-                  : `mid_echo_${Date.now()}_${Math.random()}`
-                const { data: existingBotMsg } = event.message?.mid
-                  ? await supabase
-                      .from("messages")
-                      .select("id, sender_type")
-                      .eq("id", echoMid)
-                      .maybeSingle()
-                  : { data: null }
-
-                if (existingBotMsg?.sender_type === "bot") {
-                  continue
-                }
-
                 const looksLikeTemplateEcho =
                   echoText === "[Attachment]" ||
                   automations.some((a: any) => {
@@ -845,7 +877,7 @@ export async function POST(request: NextRequest) {
                     user_id: user.id,
                     sender_id: String(event.sender?.id || user.business_account_id || user.page_id),
                     sender_username: user.username || "Me",
-                    content: echoText,
+                    content: resolvedEchoText,
                     platform: dmPlatform,
                     sender_type: looksLikeTemplateEcho ? "bot" : "user",
                     is_from_instagram: !isFb,

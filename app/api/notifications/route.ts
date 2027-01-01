@@ -1,5 +1,4 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { resolveAuthenticatedUserId } from "@/lib/session-server"
 
@@ -104,10 +103,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const supabase = await getSupabaseServerClient()
+    const supabase = getSupabaseAdmin()
     const sinceIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()
 
-    const [convRes, userRes] = await Promise.all([
+    const [convRes, userRes, clearedRes] = await Promise.all([
       supabase
         .from("conversations")
         .select(
@@ -119,13 +118,22 @@ export async function GET(request: NextRequest) {
         .limit(25),
       supabase
         .from("users")
-        .select("ai_mode, ai_tokens_used_today, ai_daily_token_budget, groq_api_key, notifications_cleared_at")
+        .select("ai_mode, ai_tokens_used_today, ai_daily_token_budget, groq_api_key")
         .eq("id", sessionUserId)
+        .maybeSingle(),
+      supabase
+        .from("webhook_events")
+        .select("processed_at")
+        .eq("user_id", sessionUserId)
+        .eq("event_type", "notifications_cleared")
+        .gte("processed_at", sinceIso)
+        .order("processed_at", { ascending: false })
+        .limit(1)
         .maybeSingle(),
     ])
 
     const user = userRes.data
-    const clearedAt = user?.notifications_cleared_at
+    const clearedAt = clearedRes.data?.processed_at || null
     const eventsAfterIso =
       clearedAt && new Date(clearedAt).getTime() > new Date(sinceIso).getTime()
         ? clearedAt
@@ -159,7 +167,9 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    if (user) {
+    const clearedRecently = Boolean(clearedAt && Date.now() - new Date(clearedAt).getTime() < 24 * 60 * 60 * 1000)
+
+    if (user && !clearedRecently) {
       if (user.ai_mode && user.ai_mode !== "off" && !user.groq_api_key) {
         items.push({
           id: "sys_missing_key",
@@ -227,10 +237,17 @@ export async function POST(request: NextRequest) {
     const supabase = getSupabaseAdmin()
 
     if (action === "clear_system") {
-      await supabase
-        .from("users")
-        .update({ notifications_cleared_at: new Date().toISOString() })
-        .eq("id", sessionUserId)
+      const nowIso = new Date().toISOString()
+      const { error } = await supabase.from("webhook_events").insert({
+        event_type: "notifications_cleared",
+        user_id: sessionUserId,
+        data: { cleared_at: nowIso },
+        processed_at: nowIso,
+      })
+      if (error) {
+        console.error("[Notifications] Failed to record clear_system:", error)
+        return NextResponse.json({ error: "Failed to clear notifications" }, { status: 500 })
+      }
       return NextResponse.json({ ok: true })
     }
 

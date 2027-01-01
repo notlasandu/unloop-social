@@ -52,6 +52,55 @@ export async function GET(request: NextRequest) {
         }
         const items = Array.from(seen.values())
 
+        // Enrich generic "[Attachment]" bot messages with automation/template labels
+        const attachmentBotMsgs = items.filter(
+            (m: any) => m.sender_type === "bot" && (m.content === "[Attachment]" || m.content === "[attachment]"),
+        )
+        if (attachmentBotMsgs.length > 0) {
+            const { data: conv } = await supabase
+                .from("conversations")
+                .select("user_id, recipient_id")
+                .eq("id", conversationId)
+                .maybeSingle()
+
+            let execs: any[] = []
+            if (conv?.user_id && conv?.recipient_id) {
+                const { data } = await supabase
+                    .from("dm_link_executions")
+                    .select("trigger_source, created_at, automations(name)")
+                    .eq("user_id", conv.user_id)
+                    .eq("recipient_id", conv.recipient_id)
+                    .order("created_at", { ascending: false })
+                    .limit(25)
+                execs = data || []
+            }
+
+            for (const m of attachmentBotMsgs) {
+                const firstAtt = Array.isArray(m.attachments) ? m.attachments[0] : null
+                const attTitle =
+                    firstAtt?.payload?.generic?.elements?.[0]?.title ||
+                    firstAtt?.payload?.title ||
+                    firstAtt?.payload?.text
+                if (typeof attTitle === "string" && attTitle.trim()) {
+                    m.content = `⚡ ${attTitle.trim()}`
+                    continue
+                }
+                const msgMs = new Date(m.created_at).getTime()
+                const matchedExec = execs.find(
+                    (ex) => Math.abs(new Date(ex.created_at).getTime() - msgMs) <= 120_000,
+                ) || execs[0]
+                if (matchedExec) {
+                    const autoName = matchedExec.automations?.name
+                    m.content =
+                        matchedExec.trigger_source === "ai_diagnostic_card"
+                            ? "📋 Sent Business Diagnostic"
+                            : autoName
+                              ? `⚡ Automation: ${autoName}`
+                              : "⚡ Sent Automation"
+                }
+            }
+        }
+
         if (request.nextUrl.searchParams.get("paginated") === "true") {
             return NextResponse.json({ items, nextCursor, hasMore })
         }

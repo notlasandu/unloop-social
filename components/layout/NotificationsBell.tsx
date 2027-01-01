@@ -55,13 +55,28 @@ export function NotificationsBell({ className }: { className?: string }) {
   }, [open, fetchNotifications])
 
   const clearSystemAlerts = async () => {
+    setItems((prev) => prev.filter((i) => i.category !== "system"))
+    setSystemCount(0)
     try {
-      await fetch("/api/notifications", {
+      const res = await fetch("/api/notifications", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "clear_system" }),
       })
-      await fetchNotifications()
+      if (res.ok) await fetchNotifications()
+    } catch {}
+  }
+
+  const clearAttentionAlerts = async () => {
+    setItems((prev) => prev.filter((i) => i.category !== "attention"))
+    setAttentionCount(0)
+    try {
+      const res = await fetch("/api/inbox/conversations/mark-all-read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearAttention: true }),
+      })
+      if (res.ok) await fetchNotifications()
     } catch {}
   }
 
@@ -69,13 +84,15 @@ export function NotificationsBell({ className }: { className?: string }) {
     e.preventDefault()
     e.stopPropagation()
     if (!conversationId) return
+    setItems((prev) => prev.filter((i) => i.conversationId !== conversationId))
+    setAttentionCount((c) => Math.max(0, c - 1))
     try {
-      await fetch(`/api/inbox/conversations/${conversationId}/read`, {
+      const res = await fetch(`/api/inbox/conversations/${conversationId}/read`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clearAttention: true }),
       })
-      await fetchNotifications()
+      if (res.ok) await fetchNotifications()
     } catch {}
   }
 
@@ -106,12 +123,12 @@ export function NotificationsBell({ className }: { className?: string }) {
           <div className="flex h-9 items-center justify-between pr-10">
             <SheetTitle className="text-base font-semibold">Notifications</SheetTitle>
             <div className="flex items-center gap-1">
-              {tab === "system" && systemCount > 0 && (
+              {((tab === "system" && systemCount > 0) || (tab === "attention" && attentionCount > 0)) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={clearSystemAlerts}
+                  onClick={() => void (tab === "system" ? clearSystemAlerts() : clearAttentionAlerts())}
                   className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
