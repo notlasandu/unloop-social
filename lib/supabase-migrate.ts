@@ -32,6 +32,7 @@ const EXPECTED_TABLES = [
   "dm_queue",
   "unlock_attempts",
   "dm_link_executions",
+  "webhook_dedup",
 ]
 
 export async function ensureSchema(): Promise<void> {

@@ -28,6 +28,7 @@ import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
 import { appendCommentReply, buildCommentReplyRecord } from "@/lib/comment-replies"
 import { normalizeMessageId } from "@/lib/message-id"
+import { claimWebhookEvent } from "@/lib/webhook-dedup"
 import { decryptApiKey } from "@/lib/secret-crypto"
 import { evaluateIncomingDmDecision } from "@/lib/ai-decision-router"
 import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
@@ -489,6 +490,14 @@ export async function POST(request: NextRequest) {
 
           if (!senderId || senderId === webhookId || senderId === user.business_account_id || senderId === user.page_id) continue
 
+          if (commentId) {
+            const claimed = await claimWebhookEvent(supabase, `comment:${commentId}`)
+            if (!claimed) {
+              console.log(`[webhook] ⏭️ Skipping duplicate comment webhook comment:${commentId}`)
+              continue
+            }
+          }
+
           // Cache incoming comment in post_comments
           try {
             const rawCommentText = isIgComment ? change.value.text : change.value.message
@@ -684,6 +693,7 @@ export async function POST(request: NextRequest) {
       // ============================================================
       //  PART A.5: STORY AUTOMATIONS (mention / reaction / reply)
       // ============================================================
+      const storyHandledEvents = new Set<any>()
       if (entry.messaging) {
         for (const event of entry.messaging) {
           const senderId = event.sender.id
@@ -695,15 +705,22 @@ export async function POST(request: NextRequest) {
 
           let match = null
           let storyMediaId: string | null = null
+          let storyDedupKey: string | null = null
 
           if (event.message?.attachments?.[0]?.type === "story_mention") {
             storyMediaId = event.message.attachments[0].payload?.url || null
+            storyDedupKey = `story_mention:${
+              event.message?.mid
+                ? normalizeMessageId(event.message.mid)
+                : `${senderId}:${event.timestamp || ""}:${storyMediaId || ""}`
+            }`
             match = storyAutomations.find(
               (a: any) => a.trigger_type === "mention" && (!a.specific_media_id || matchesMedia(a.specific_media_id, storyMediaId)),
             )
-          } else if (event.reaction) {
+          } else if (event.reaction && event.reaction.action !== "unreact") {
             const reactionEmoji = event.reaction.emoji
             storyMediaId = event.reaction.mid || null
+            storyDedupKey = `story_reaction:${senderId}:${event.reaction.mid || ""}:${reactionEmoji || ""}:${event.timestamp || ""}`
             match = storyAutomations.find((a: any) => {
               if (a.trigger_type !== "reaction") return false
               if (a.specific_media_id && !matchesMedia(a.specific_media_id, storyMediaId)) return false
@@ -716,6 +733,11 @@ export async function POST(request: NextRequest) {
           } else if (event.message?.reply_to?.story) {
             const messageText = event.message.text || ""
             storyMediaId = event.message.reply_to.story.id || null
+            storyDedupKey = `story_reply:${
+              event.message?.mid
+                ? normalizeMessageId(event.message.mid)
+                : `${senderId}:${event.timestamp || ""}:${storyMediaId || ""}`
+            }`
             match = storyAutomations.find((a: any) => {
               if (a.trigger_type !== "reply") return false
               if (a.specific_media_id && !matchesMedia(a.specific_media_id, storyMediaId)) return false
@@ -733,6 +755,14 @@ export async function POST(request: NextRequest) {
           }
 
           if (match) {
+            storyHandledEvents.add(event)
+            if (storyDedupKey) {
+              const claimed = await claimWebhookEvent(supabase, storyDedupKey)
+              if (!claimed) {
+                console.log(`[webhook] ⏭️ Skipping duplicate story webhook ${storyDedupKey}`)
+                continue
+              }
+            }
             console.log(`[webhook] ✨ Story match: "${match.name}"`)
             const content = parseContent(match.response_content)
 
@@ -936,6 +966,16 @@ export async function POST(request: NextRequest) {
           } else if (event.postback?.payload) {
             triggerType = "postback"
             triggerValue = event.postback.payload
+            const postbackKey = `postback:${
+              event.postback.mid
+                ? normalizeMessageId(event.postback.mid)
+                : `${senderId}:${event.timestamp || ""}:${triggerValue}`
+            }`
+            const claimed = await claimWebhookEvent(supabase, postbackKey)
+            if (!claimed) {
+              console.log(`[webhook] ⏭️ Skipping duplicate postback webhook ${postbackKey}`)
+              continue
+            }
           } else if (audioAtt) {
             const geminiKey = decryptApiKey(user.groq_api_key) || process.env.GEMINI_API_KEY
             const transcript = user.ai_transcribe_model?.trim()
@@ -1076,6 +1116,9 @@ export async function POST(request: NextRequest) {
           const conv: any = await incomingSaved
           if (conv?._isDuplicate) {
             console.log(`[webhook] ⏭️ Skipping duplicate DM webhook ${conv._incomingMid}`)
+            continue
+          }
+          if (storyHandledEvents.has(event)) {
             continue
           }
 
