@@ -3,7 +3,6 @@
 import crypto from "crypto"
 import { after, type NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
-import { ensureSchema } from "@/lib/supabase-migrate"
 import {
   getCachedWebhookUser,
   setCachedWebhookUser,
@@ -14,15 +13,26 @@ import {
   sendTextDM,
   sendCardDM,
   sendButtonTemplateDM,
-  sendMediaDM,
   sendSenderAction,
   replyToComment,
   fetchProfile,
   verifyIdOwnership,
-  sleep,
   buildFollowGateCard,
 } from "@/lib/instagram-api"
-import { computeHumanDelaySeconds, enqueueDelayedAiDm } from "@/lib/qstash"
+import {
+  FOLLOW_RECHECK_DELAY_SECONDS,
+  responsePreviewText,
+  sendAutomationResponse,
+  verifyFollowStatus,
+  type FollowStatus,
+} from "@/lib/automation-sender"
+import {
+  computeHumanDelaySeconds,
+  enqueueDelayedAiDm,
+  enqueueDelayedAutomationSend,
+  enqueueFollowRecheck,
+  hasQstashConfigured,
+} from "@/lib/qstash"
 import { computeEffectiveTalkativeness, normalizePlaybook } from "@/lib/ai-playbooks"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
 import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
@@ -35,7 +45,7 @@ import { normalizeScoringConfig } from "@/lib/ai-scoring-config"
 import type { AiDmIntent } from "@/lib/qstash"
 import { generateEscalationDraft } from "@/lib/ai-escalation-drafter"
 import { transcribeAudioAttachment } from "@/lib/ai-transcribe"
-import { createAgentTrace, updateAgentTrace, type AgentTraceStep } from "@/lib/ai-trace"
+import { createAgentTrace, type AgentTraceStep } from "@/lib/ai-trace"
 
 const WEBHOOK_VERIFY_TOKEN = process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN
 // Meta signs every webhook POST with HMAC-SHA256 of the raw body. Depending on app setup the
@@ -121,128 +131,8 @@ function matchesMedia(
 }
 
 // ============================================================
-// Unified response sender — handles text, card, media, quick
-// replies, typing indicators, and human-like delays.
+// Follower Gate Message Resolver
 // ============================================================
-async function sendAutomationResponse(
-  token: string,
-  recipient: { id?: string; comment_id?: string },
-  rawContent: any,
-  opts: { skipTyping?: boolean; platform?: 'ig' | 'fb'; tracking?: LinkTrackingContext } = {},
-) {
-  const platform = opts.platform || 'ig'
-  const content = opts.tracking ? await injectTrackedLinks(rawContent, opts.tracking) : rawContent
-  const delaySeconds = Number(content.delay_seconds) || 0
-  const useTyping = content.typing_indicator === true && recipient.id && !opts.skipTyping
-
-  if (useTyping) await sendSenderAction(token, recipient.id!, "typing_on", platform)
-  if (delaySeconds > 0) await sleep(delaySeconds * 1000)
-
-  const quickReplies = Array.isArray(content.quick_replies)
-    ? content.quick_replies
-        .filter((q: any) => q?.title)
-        .map((q: any) => ({ title: q.title, payload: q.payload || `QR_${q.title.toUpperCase().replace(/\s+/g, "_")}` }))
-    : undefined
-
-  let result
-  if (content.media?.url) {
-    result = await sendMediaDM(token, recipient, content.media.type || "image", content.media.url, platform)
-    if (result.ok && content.message) {
-      if (content.link_url) {
-        const btnTitle = (content.link_title || "Open Link").slice(0, 20)
-        result = await sendButtonTemplateDM(
-          token,
-          recipient,
-          content.message.slice(0, 640),
-          [{ type: "web_url", url: content.link_url, title: btnTitle }],
-          platform
-        )
-        if (!result?.ok && !result?.isConversationRejected && recipient.comment_id) {
-          result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
-        }
-      } else {
-        result = await sendTextDM(token, recipient, content.message, quickReplies, platform)
-      }
-    }
-  } else if (content.card) {
-    result = await sendCardDM(token, recipient, content.card, platform)
-  } else if (content.message) {
-    if (content.link_url) {
-      const btnTitle = (content.link_title || "Open Link").slice(0, 20)
-      result = await sendButtonTemplateDM(
-        token,
-        recipient,
-        content.message.slice(0, 640),
-        [{ type: "web_url", url: content.link_url, title: btnTitle }],
-        platform
-      )
-      if (!result?.ok && !result?.isConversationRejected && recipient.comment_id) {
-        result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
-      }
-    } else {
-      result = await sendTextDM(token, recipient, content.message, quickReplies, platform)
-    }
-  } else {
-    result = { ok: false, error: "empty content" }
-  }
-
-  if (useTyping) await sendSenderAction(token, recipient.id!, "typing_off", platform)
-  return result
-}
-
-function responsePreviewText(content: any): string {
-  if (content.message && content.link_url) {
-    return `${content.message}\n[Button: ${content.link_title || "Open Link"} -> ${content.link_url}]`
-  }
-  if (content.message) return content.message
-  if (content.card) return `[Card] ${content.card.title}`
-  if (content.media?.url) return `[${content.media.type || "media"}]`
-  return "[automation]"
-}
-
-// ============================================================
-// ============================================================
-// Follower Gate Verification & Message Resolver
-// ============================================================
-type FollowStatus = "following" | "not_following" | "unverifiable"
-
-const FOLLOW_RECHECK_DELAY_MS = Math.min(
-  Math.max(Number(process.env.FOLLOW_RECHECK_DELAY_MS) || 18000, 0),
-  30000,
-)
-
-async function verifyFollowStatus(
-  igScopedId: string,
-  pageAccessToken: string,
-  platform: 'ig' | 'fb' = 'ig',
-): Promise<{ status: FollowStatus; follows: boolean; error?: 'auth' | 'transient' }> {
-  if (platform === 'fb') {
-    // Facebook Graph API does not provide an is_user_follow_business endpoint for Pages.
-    // The gate confirmation is completed when the user taps "Following" or sends confirmation.
-    return { status: 'not_following', follows: false }
-  }
-  try {
-    const rawToken = decryptApiKey(pageAccessToken) || pageAccessToken
-    const url = `https://graph.facebook.com/v21.0/${igScopedId}?fields=is_user_follow_business&access_token=${encodeURIComponent(rawToken)}`
-    const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error(`[webhook] Follow check failed for ${igScopedId}: ${response.status} ${errorText}`)
-      return { status: 'unverifiable', follows: false, error: 'auth' }
-    }
-    const data = await response.json()
-    if (typeof data.is_user_follow_business !== 'boolean') {
-      console.log(`[webhook] Follow check for ${igScopedId}: is_user_follow_business omitted => UNVERIFIABLE`)
-      return { status: 'unverifiable', follows: false }
-    }
-    const follows = data.is_user_follow_business === true
-    console.log(`[webhook] Follow check for ${igScopedId}: is_user_follow_business=${data.is_user_follow_business} => ${follows ? "FOLLOWS" : "NOT FOLLOWING"}`)
-    return { status: follows ? 'following' : 'not_following', follows }
-  } catch (error: any) {
-    console.error("[webhook] Error checking follow status:", error)
-    return { status: 'unverifiable', follows: false, error: 'transient' }
-  }
-}
 
 function resolveOptInMessage(
   ruleMessage?: string,
@@ -382,7 +272,6 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         console.warn("[webhook] Failed to log event to webhook_events:", err)
       }
-      ensureSchema().catch((e) => console.warn("[webhook] ensureSchema failed:", e?.message))
     })
 
     for (const entry of body.entry) {
@@ -626,18 +515,36 @@ export async function POST(request: NextRequest) {
 
                         if (followCheck.follows) {
                           console.log(`[webhook] ✅ Comment by follower @${senderId}: delivering content directly for rule "${match.name}"`)
-                          await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
-                            platform,
-                            tracking: {
-                              userId: user.id,
-                              automationId: match.id,
-                              recipientId: senderId,
-                              recipientUsername: change.value.from?.username || change.value.from?.name || null,
-                              triggerSource: "comment",
+                          const delaySec = Number(content.delay_seconds) || 0
+                          if (delaySec > 2 && hasQstashConfigured(request.nextUrl.origin)) {
+                            await enqueueDelayedAutomationSend(
+                              {
+                                userId: user.id,
+                                automationId: match.id,
+                                recipient: { comment_id: commentId },
+                                senderId,
+                                recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                                triggerSource: "comment",
+                                platform,
+                                dmPlatform: platform === "fb" ? "facebook" : "instagram",
+                                rawContent: content,
+                              },
+                              { delaySeconds: delaySec, requestOrigin: request.nextUrl.origin },
+                            )
+                          } else {
+                            await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
                               platform,
-                              accessToken: user.access_token,
-                            },
-                          })
+                              tracking: {
+                                userId: user.id,
+                                automationId: match.id,
+                                recipientId: senderId,
+                                recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                                triggerSource: "comment",
+                                platform,
+                                accessToken: user.access_token,
+                              },
+                            })
+                          }
                         } else {
                           console.log(`[webhook] 🔒 Comment follower gate: @${senderId} is not following — sending 1-step follow-gate postback for rule "${match.name}"`)
                           const greeting = resolveFollowGreeting(
@@ -673,18 +580,36 @@ export async function POST(request: NextRequest) {
                         }
                       } else {
                         console.log(`[webhook] ✅ Follower gate not required: delivering content directly for comment by @${senderId} on rule "${match.name}"`)
-                        await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
-                          platform,
-                          tracking: {
-                            userId: user.id,
-                            automationId: match.id,
-                            recipientId: senderId,
-                            recipientUsername: change.value.from?.username || change.value.from?.name || null,
-                            triggerSource: "comment",
+                        const delaySec = Number(content.delay_seconds) || 0
+                        if (delaySec > 2 && hasQstashConfigured(request.nextUrl.origin)) {
+                          await enqueueDelayedAutomationSend(
+                            {
+                              userId: user.id,
+                              automationId: match.id,
+                              recipient: { comment_id: commentId },
+                              senderId,
+                              recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                              triggerSource: "comment",
+                              platform,
+                              dmPlatform: platform === "fb" ? "facebook" : "instagram",
+                              rawContent: content,
+                            },
+                            { delaySeconds: delaySec, requestOrigin: request.nextUrl.origin },
+                          )
+                        } else {
+                          await sendAutomationResponse(user.access_token, { comment_id: commentId }, content, {
                             platform,
-                            accessToken: user.access_token,
-                          },
-                        })
+                            tracking: {
+                              userId: user.id,
+                              automationId: match.id,
+                              recipientId: senderId,
+                              recipientUsername: change.value.from?.username || change.value.from?.name || null,
+                              triggerSource: "comment",
+                              platform,
+                              accessToken: user.access_token,
+                            },
+                          })
+                        }
                       }
                     }
         }
@@ -1056,43 +981,35 @@ export async function POST(request: NextRequest) {
                 : `mid_${Date.now()}_${Math.random()}`
               conv._incomingMid = incomingMid
 
-              const { data: existingMsg } = event.message?.mid
-                ? await supabase.from("messages").select("id").eq("id", incomingMid).maybeSingle()
-                : { data: null }
-
-              if (existingMsg) {
-                conv._isDuplicate = true
-              } else {
-                const { error: insertErr } = await supabase.from("messages").insert({
-                  id: incomingMid,
-                  conversation_id: conv.id,
-                  user_id: user.id,
-                  sender_id: senderId,
-                  sender_username: "User",
-                  content: savedContentOverride || triggerValue,
-                  platform: dmPlatform,
-                  sender_type: "contact",
-                  attachments: event.message?.attachments || [],
-                  is_from_instagram: !isFb,
-                })
-                if (insertErr) {
-                  if (insertErr.code === "23505" && event.message?.mid) {
-                    conv._isDuplicate = true
-                  } else {
-                    console.error("[webhook] messages insert error:", insertErr)
-                    await supabase.from("webhook_events").insert({
-                      event_type: "webhook_message_save_error",
-                      user_id: user.id,
-                      data: {
-                        conversationId: conv.id,
-                        incomingMid,
-                        message: insertErr.message,
-                        code: insertErr.code || null,
-                        details: insertErr.details || null,
-                        hint: insertErr.hint || null,
-                      },
-                    })
-                  }
+              const { error: insertErr } = await supabase.from("messages").insert({
+                id: incomingMid,
+                conversation_id: conv.id,
+                user_id: user.id,
+                sender_id: senderId,
+                sender_username: "User",
+                content: savedContentOverride || triggerValue,
+                platform: dmPlatform,
+                sender_type: "contact",
+                attachments: event.message?.attachments || [],
+                is_from_instagram: !isFb,
+              })
+              if (insertErr) {
+                if (insertErr.code === "23505" && event.message?.mid) {
+                  conv._isDuplicate = true
+                } else {
+                  console.error("[webhook] messages insert error:", insertErr)
+                  await supabase.from("webhook_events").insert({
+                    event_type: "webhook_message_save_error",
+                    user_id: user.id,
+                    data: {
+                      conversationId: conv.id,
+                      incomingMid,
+                      message: insertErr.message,
+                      code: insertErr.code || null,
+                      details: insertErr.details || null,
+                      hint: insertErr.hint || null,
+                    },
+                  })
                 }
               }
             }
@@ -1550,13 +1467,6 @@ export async function POST(request: NextRequest) {
                                 detail: "Sent mark_seen",
                                 ts: new Date().toISOString(),
                               })
-                              traceSteps.push({
-                                id: "typing_on",
-                                label: "Typing Indicator",
-                                status: "running",
-                                detail: "Waiting 3-7s reading pause…",
-                                ts: new Date().toISOString(),
-                              })
                             }
                             traceSteps.push({
                               id: "delay_queue",
@@ -1572,50 +1482,6 @@ export async function POST(request: NextRequest) {
                               triggerMid,
                               initialSteps: traceSteps,
                             })
-
-                            // Start typing indicator after a natural 3-7s reading pause
-                            if (aiMode === "live") {
-                              const typingLeadMs = 3000 + Math.floor(Math.random() * 4000)
-                              after(async () => {
-                                await sleep(typingLeadMs)
-                                const { data: latestConv } = await supabase
-                                  .from("conversations")
-                                  .select("ai_last_trigger_mid, ai_paused_until, ai_playbook_status")
-                                  .eq("id", conv.id)
-                                  .maybeSingle()
-                                const stillCurrent = latestConv?.ai_last_trigger_mid === triggerMid
-                                const pausedNow =
-                                  latestConv?.ai_playbook_status === "escalated" ||
-                                  (latestConv?.ai_paused_until &&
-                                    new Date(latestConv.ai_paused_until).getTime() > Date.now())
-                                if (stillCurrent && !pausedNow) {
-                                  await sendSenderAction(user.access_token, senderId, "typing_on", dmPlat)
-                                  await updateAgentTrace({
-                                    supabase,
-                                    traceId,
-                                    replaceStep: {
-                                      id: "typing_on",
-                                      label: "Typing Indicator",
-                                      status: "done",
-                                      detail: `Triggered typing_on after ${Math.round(typingLeadMs / 1000)}s`,
-                                      ts: new Date().toISOString(),
-                                    },
-                                  })
-                                } else {
-                                  await updateAgentTrace({
-                                    supabase,
-                                    traceId,
-                                    replaceStep: {
-                                      id: "typing_on",
-                                      label: "Typing Indicator",
-                                      status: "skipped",
-                                      detail: pausedNow ? "Paused/escalated" : "Superseded by newer DM",
-                                      ts: new Date().toISOString(),
-                                    },
-                                  })
-                                }
-                              })
-                            }
                             await enqueueDelayedAiDm(
                               {
                                 conversationId: conv.id,
@@ -1790,16 +1656,32 @@ export async function POST(request: NextRequest) {
                     }
 
                     if (isUnlockEvent) {
-                      let followCheck = currentPlatform === 'ig'
+                      const followCheck = currentPlatform === 'ig'
                         ? await verifyFollowStatus(senderId, user.access_token, currentPlatform)
                         : { status: 'following' as FollowStatus, follows: true }
 
                       // Meta's is_user_follow_business lags 15-60s behind a brand-new follow.
-                      // Wait briefly and re-check once before rejecting someone who just tapped "Following".
-                      if (currentPlatform === 'ig' && followCheck.status === 'not_following' && FOLLOW_RECHECK_DELAY_MS > 0) {
-                        console.log(`[webhook] ⏳ Follow check returned false for @${senderId}; waiting ${FOLLOW_RECHECK_DELAY_MS}ms for Meta propagation...`)
-                        await sleep(FOLLOW_RECHECK_DELAY_MS)
-                        followCheck = await verifyFollowStatus(senderId, user.access_token, currentPlatform)
+                      // Offload the re-check to QStash so the webhook returns 200 immediately without stalling.
+                      if (
+                        currentPlatform === 'ig' &&
+                        followCheck.status === 'not_following' &&
+                        FOLLOW_RECHECK_DELAY_SECONDS > 0 &&
+                        hasQstashConfigured(request.nextUrl.origin)
+                      ) {
+                        const conv: any = await incomingSaved
+                        await enqueueFollowRecheck(
+                          {
+                            userId: user.id,
+                            automationId: match.id,
+                            senderId,
+                            conversationId: conv?.id || null,
+                            platform: currentPlatform,
+                            dmPlatform,
+                          },
+                          { delaySeconds: FOLLOW_RECHECK_DELAY_SECONDS, requestOrigin: request.nextUrl.origin },
+                        )
+                        console.log(`[webhook] ⏳ Follow check returned false for @${senderId}; queued QStash recheck in ${FOLLOW_RECHECK_DELAY_SECONDS}s`)
+                        continue
                       }
 
                       // Fail-open on 'unverifiable' after an explicit button tap so real followers aren't trapped by API quirks.

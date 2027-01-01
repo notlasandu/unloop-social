@@ -242,6 +242,10 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
     ],
   })
 
+  if (effectiveMode === "live") {
+    void sendSenderAction(user.access_token, conv.recipient_id, "typing_on", payload.platform)
+  }
+
   const aiResult = await generateStructuredAIReply({
     apiKey: decryptedKey,
     model: activeTextModel,
@@ -587,9 +591,6 @@ export async function processDelayedAiDm(payload: DelayedAiDmPayload): Promise<{
   }
 
   await sendSenderAction(user.access_token, conv.recipient_id, "mark_seen", payload.platform)
-  await sendSenderAction(user.access_token, conv.recipient_id, "typing_on", payload.platform)
-  const typingJitterMs = 1500 + Math.floor(Math.random() * 2500)
-  await new Promise((resolve) => setTimeout(resolve, typingJitterMs))
 
   let sendResult: { ok: boolean; id?: string } = { ok: false }
   if (finalReply) {

@@ -1,4 +1,5 @@
-import { Client } from "@upstash/qstash"
+import { Client, Receiver } from "@upstash/qstash"
+import type { NextRequest } from "next/server"
 
 export type AiDmIntent =
   | "business_reply"
@@ -24,6 +25,28 @@ export interface DelayedAiDmPayload {
   traceId?: string | null
 }
 
+export interface FollowRecheckPayload {
+  userId: number
+  automationId: string
+  senderId: string
+  conversationId?: string | null
+  platform: "ig" | "fb"
+  dmPlatform: "instagram" | "facebook"
+}
+
+export interface DelayedAutomationSendPayload {
+  userId: number
+  automationId: string
+  recipient: { id?: string; comment_id?: string }
+  senderId: string
+  recipientUsername?: string | null
+  triggerSource: "comment" | "dm" | "story"
+  platform: "ig" | "fb"
+  dmPlatform: "instagram" | "facebook"
+  conversationId?: string | null
+  rawContent: any
+}
+
 export function computeHumanDelaySeconds(minSec = 15, maxSec = 25): number {
   const low = Math.max(5, Math.min(60, Math.round(minSec || 15)))
   const high = Math.max(low, Math.min(90, Math.round(maxSec || 25)))
@@ -38,13 +61,48 @@ function resolveBaseUrl(requestOrigin?: string): string {
   return (envUrl || requestOrigin || "http://localhost:3000").replace(/\/+$/, "")
 }
 
-export async function enqueueDelayedAiDm(
-  payload: DelayedAiDmPayload,
-  options: { delaySeconds?: number; requestOrigin?: string } = {},
+export async function verifyQstashRequest(request: NextRequest, rawBody: string): Promise<boolean> {
+  const sig = request.headers.get("upstash-signature")
+  const currentKey = process.env.QSTASH_CURRENT_SIGNING_KEY?.trim()
+  const nextKey = process.env.QSTASH_NEXT_SIGNING_KEY?.trim()
+
+  if (sig && currentKey) {
+    const receiver = new Receiver({
+      currentSigningKey: currentKey,
+      nextSigningKey: nextKey || currentKey,
+    })
+    try {
+      return await receiver.verify({ signature: sig, body: rawBody })
+    } catch {
+      return false
+    }
+  }
+
+  // Allow local-dev fallback when QStash keys are not configured on localhost
+  const host = request.headers.get("host") || ""
+  if (!currentKey && (host.startsWith("localhost") || host.startsWith("127.0.0.1"))) {
+    const secret = process.env.CRON_SECRET
+    if (!secret) return true
+    return request.headers.get("x-internal-secret") === secret
+  }
+
+  return false
+}
+
+export function hasQstashConfigured(requestOrigin?: string): boolean {
+  if (process.env.QSTASH_TOKEN?.trim()) return true
+  const baseUrl = resolveBaseUrl(requestOrigin)
+  return baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1")
+}
+
+async function publishDelayedJson<T>(
+  path: string,
+  payload: T,
+  delaySeconds: number,
+  requestOrigin?: string,
 ): Promise<{ queued: boolean; mode: "qstash" | "local" | "skipped"; delaySeconds: number }> {
-  const delaySeconds = options.delaySeconds ?? computeHumanDelaySeconds()
-  const baseUrl = resolveBaseUrl(options.requestOrigin)
-  const destinationUrl = `${baseUrl}/api/ai/process-dm`
+  const baseUrl = resolveBaseUrl(requestOrigin)
+  const destinationUrl = `${baseUrl}${path}`
   const token = process.env.QSTASH_TOKEN?.trim()
 
   if (token) {
@@ -58,7 +116,7 @@ export async function enqueueDelayedAiDm(
       })
       return { queued: true, mode: "qstash", delaySeconds }
     } catch (err) {
-      console.error("[qstash] Failed to enqueue AI DM job:", err)
+      console.error(`[qstash] Failed to enqueue ${path}:`, err)
       return { queued: false, mode: "qstash", delaySeconds }
     }
   }
@@ -73,11 +131,34 @@ export async function enqueueDelayedAiDm(
           ...(process.env.CRON_SECRET ? { "x-internal-secret": process.env.CRON_SECRET } : {}),
         },
         body: JSON.stringify(payload),
-      }).catch((err) => console.error("[qstash-local] Failed to trigger process-dm:", err))
+      }).catch((err) => console.error(`[qstash-local] Failed to trigger ${path}:`, err))
     }, delaySeconds * 1000)
     return { queued: true, mode: "local", delaySeconds }
   }
 
-  console.warn("[qstash] QSTASH_TOKEN missing in non-local environment; skipping AI DM enqueue")
+  console.warn(`[qstash] QSTASH_TOKEN missing in non-local environment; skipping ${path} enqueue`)
   return { queued: false, mode: "skipped", delaySeconds }
+}
+
+export async function enqueueDelayedAiDm(
+  payload: DelayedAiDmPayload,
+  options: { delaySeconds?: number; requestOrigin?: string } = {},
+) {
+  const delaySeconds = options.delaySeconds ?? computeHumanDelaySeconds()
+  return publishDelayedJson("/api/ai/process-dm", payload, delaySeconds, options.requestOrigin)
+}
+
+export async function enqueueFollowRecheck(
+  payload: FollowRecheckPayload,
+  options: { delaySeconds?: number; requestOrigin?: string } = {},
+) {
+  const delaySeconds = options.delaySeconds ?? 18
+  return publishDelayedJson("/api/instagram/follow-recheck", payload, delaySeconds, options.requestOrigin)
+}
+
+export async function enqueueDelayedAutomationSend(
+  payload: DelayedAutomationSendPayload,
+  options: { delaySeconds: number; requestOrigin?: string },
+) {
+  return publishDelayedJson("/api/instagram/send-delayed", payload, options.delaySeconds, options.requestOrigin)
 }

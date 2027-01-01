@@ -1,15 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
-import {
-  sendTextDM,
-  sendCardDM,
-  sendButtonTemplateDM,
-  sendMediaDM,
-  sendSenderAction,
-  replyToComment,
-  sleep,
-} from "@/lib/instagram-api"
-import { injectTrackedLinks, type LinkTrackingContext } from "@/lib/link-tracking"
+import { replyToComment } from "@/lib/instagram-api"
+import { sendAutomationResponse } from "@/lib/automation-sender"
 import { buildCommentReplyRecord, type CommentReplyRecord } from "@/lib/comment-replies"
 
 const DEFAULT_PUBLIC_REPLIES = ["Check your DMs! 📥", "Sent! 🔥", "Check inbox! ✨", "Sent you a DM!"]
@@ -48,75 +40,6 @@ function parseContent(raw: any) {
     }
   }
   return raw
-}
-
-async function sendAutomationResponse(
-  token: string,
-  recipient: { id?: string; comment_id?: string },
-  rawContent: any,
-  opts: { skipTyping?: boolean; platform?: "ig" | "fb"; tracking?: LinkTrackingContext } = {},
-) {
-  const platform = opts.platform || "ig"
-  const content = opts.tracking ? await injectTrackedLinks(rawContent, opts.tracking) : rawContent
-  const delaySeconds = Number(content.delay_seconds) || 0
-  const useTyping = content.typing_indicator === true && recipient.id && !opts.skipTyping
-
-  if (useTyping) await sendSenderAction(token, recipient.id!, "typing_on", platform)
-  if (delaySeconds > 0) await sleep(delaySeconds * 1000)
-
-  const quickReplies = Array.isArray(content.quick_replies)
-    ? content.quick_replies
-        .filter((q: any) => q?.title)
-        .map((q: any) => ({
-          title: q.title,
-          payload: q.payload || `QR_${q.title.toUpperCase().replace(/\s+/g, "_")}`,
-        }))
-    : undefined
-
-  let result
-  if (content.media?.url) {
-    result = await sendMediaDM(token, recipient, content.media.type || "image", content.media.url, platform)
-    if (result.ok && content.message) {
-      if (content.link_url) {
-        const btnTitle = (content.link_title || "Open Link").slice(0, 20)
-        result = await sendButtonTemplateDM(
-          token,
-          recipient,
-          content.message.slice(0, 640),
-          [{ type: "web_url", url: content.link_url, title: btnTitle }],
-          platform,
-        )
-        if (!result?.ok && recipient.comment_id) {
-          result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
-        }
-      } else {
-        result = await sendTextDM(token, recipient, content.message, quickReplies, platform)
-      }
-    }
-  } else if (content.card) {
-    result = await sendCardDM(token, recipient, content.card, platform)
-  } else if (content.message) {
-    if (content.link_url) {
-      const btnTitle = (content.link_title || "Open Link").slice(0, 20)
-      result = await sendButtonTemplateDM(
-        token,
-        recipient,
-        content.message.slice(0, 640),
-        [{ type: "web_url", url: content.link_url, title: btnTitle }],
-        platform,
-      )
-      if (!result?.ok && recipient.comment_id) {
-        result = await sendTextDM(token, recipient, `${content.message}\n\n👉 ${content.link_url}`, quickReplies, platform)
-      }
-    } else {
-      result = await sendTextDM(token, recipient, content.message, quickReplies, platform)
-    }
-  } else {
-    result = { ok: false, error: "empty content" }
-  }
-
-  if (useTyping) await sendSenderAction(token, recipient.id!, "typing_off", platform)
-  return result
 }
 
 async function handleReconcile(request: NextRequest) {
@@ -180,7 +103,7 @@ async function handleReconcile(request: NextRequest) {
 
     try {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${mediaId}?fields=id,media_type,comments_count,comments.limit(50){id,text,from,timestamp,like_count,hidden}&access_token=${user.access_token}`,
+        `https://graph.facebook.com/v21.0/${mediaId}?fields=id,media_type,comments_count,comments.limit(50){id,text,from,timestamp,like_count,hidden,replies.limit(1){id}}&access_token=${user.access_token}`,
         { signal: AbortSignal.timeout(10000) },
       )
       const json = await res.json()
@@ -251,13 +174,8 @@ async function handleReconcile(request: NextRequest) {
           continue
         }
 
-        // Check if comment already has a reply on Instagram
-        const replyRes = await fetch(
-          `https://graph.facebook.com/v21.0/${comment.id}/replies?fields=id,from&limit=5&access_token=${user.access_token}`,
-          { signal: AbortSignal.timeout(8000) },
-        )
-        const replyJson = await replyRes.json()
-        const hasReplies = Array.isArray(replyJson?.data) && replyJson.data.length > 0
+        // Check if comment already has a reply on Instagram (prefetched in media query)
+        const hasReplies = Array.isArray(comment.replies?.data) && comment.replies.data.length > 0
 
         if (hasReplies) continue // already replied to, skip
 

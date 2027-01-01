@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app/api/instagram/webhook/route.ts": {
+      "maxDuration": 15
+    },
+    "app/api/instagram/follow-recheck/route.ts": {
+      "maxDuration": 15
+    },
+    "app/api/instagram/send-delayed/route.ts": {
+      "maxDuration": 15
+    },
+    "app/api/ai/process-dm/route.ts": {
+      "maxDuration": 30
+    },
+    "app/api/cron/reconcile-comments/route.ts": {
+      "maxDuration": 30
+    }
+  }
+}
